@@ -7,7 +7,7 @@ import { Plus, GraduationCap } from "lucide-react";
 
 export default function CurriculumPage() {
   const [posts, setPosts] = useState<CurriculumPost[]>([]);
-  const [currentUser, setCurrentUser] = useState<User>(apiClient.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<User>(apiClient.getInitialUser());
   const [isPosting, setIsPosting] = useState(false);
 
   // Faculty post form state

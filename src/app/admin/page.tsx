@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Upload,
   RefreshCw,
@@ -14,6 +14,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { apiClient } from "@/lib/apiClient";
+import { User } from "@/lib/types";
 
 type DocStatus = "pending" | "processing" | "done" | "failed";
 type DocType = "syllabus" | "notes" | "model_qp" | "pyq" | "other";
@@ -66,21 +67,8 @@ function StatusBadge({ status }: { status: DocStatus }) {
 }
 
 export default function AdminPage() {
-  const user = apiClient.getCurrentUser();
-
-  // Guard — faculty only
-  if (!user || user.role !== "faculty") {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center space-y-2">
-          <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
-          <p className="text-slate-700 font-semibold">Faculty access required.</p>
-          <a href="/login" className="text-sm text-indigo-600 hover:underline">Go to Login</a>
-        </div>
-      </div>
-    );
-  }
-
+  const [mounted, setMounted] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -96,6 +84,15 @@ export default function AdminPage() {
   const [docType, setDocType] = useState<DocType>("notes");
   const [moduleNumber, setModuleNumber] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+    const currentUser = apiClient.getCurrentUser();
+    setUser(currentUser);
+    if (currentUser && currentUser.role === "faculty") {
+      fetchDocuments();
+    }
+  }, []);
 
   const fetchDocuments = async () => {
     setLoading(true);
@@ -181,6 +178,26 @@ export default function AdminPage() {
       setDeletingId(null);
     }
   };
+
+  if (!mounted) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
+      </div>
+    );
+  }
+
+  if (!user || user.role !== "faculty") {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
+          <p className="text-slate-700 font-semibold">Faculty access required.</p>
+          <a href="/login" className="text-sm text-indigo-600 hover:underline">Go to Login</a>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-10 space-y-10">

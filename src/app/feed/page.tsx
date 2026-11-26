@@ -25,7 +25,11 @@ export default function FeedPage() {
   const [expandedQId, setExpandedQId] = useState<string | null>(null);
   const [newAnswerText, setNewAnswerText] = useState<Record<string, string>>({});
   const [undoReportToast, setUndoReportToast] = useState<string | null>(null);
-  const currentUser: User = apiClient.getCurrentUser();
+  const [currentUser, setCurrentUser] = useState<User>(apiClient.getInitialUser());
+
+  useEffect(() => {
+    setCurrentUser(apiClient.getCurrentUser());
+  }, []);
 
   useEffect(() => {
     loadFeed();

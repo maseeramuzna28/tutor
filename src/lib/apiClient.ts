@@ -44,6 +44,10 @@ class ApiClient {
   };
 
   // Auth / Persona Switcher for Hackathon Judges
+  getInitialUser(): User {
+    return DEMO_USERS[0];
+  }
+
   getCurrentUser(): User {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("tuto_current_user");

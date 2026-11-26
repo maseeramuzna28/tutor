@@ -14,7 +14,7 @@ import {
 
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [currentUser, setCurrentUser] = useState<User>(apiClient.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<User>(apiClient.getInitialUser());
   const [isPosting, setIsPosting] = useState(false);
   const [requestModalProject, setRequestModalProject] = useState<Project | null>(null);
   const [requestMsg, setRequestMsg] = useState("");

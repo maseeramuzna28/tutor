@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 export default function ProfilePage() {
-  const [user, setUser] = useState<User>(apiClient.getCurrentUser());
+  const [user, setUser] = useState<User>(apiClient.getInitialUser());
   const [activeTab, setActiveTab] = useState<"questions" | "answers" | "projects" | "points">("questions");
   const [myQuestions, setMyQuestions] = useState<Question[]>([]);
   const [myProjects, setMyProjects] = useState<Project[]>([]);

@@ -10,7 +10,7 @@ export default function LeaderboardPage() {
   const [board, setBoard] = useState<
     { rank: number; display_name: string; college: string; points: number; is_current: boolean }[]
   >([]);
-  const [currentUser, setCurrentUser] = useState<User>(apiClient.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<User>(apiClient.getInitialUser());
 
   useEffect(() => {
     setCurrentUser(apiClient.getCurrentUser());

@@ -22,7 +22,7 @@ import {
 
 export default function Navbar() {
   const pathname = usePathname();
-  const [user, setUser] = useState<User>(apiClient.getCurrentUser());
+  const [user, setUser] = useState<User>(apiClient.getInitialUser());
   const [unreadCount, setUnreadCount] = useState(0);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const allUsers = apiClient.getAllUsers();

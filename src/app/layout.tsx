@@ -19,8 +19,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-canvas-glow text-slate-900 antialiased flex flex-col selection:bg-indigo-500/20 selection:text-indigo-950">
+    <html lang="en" suppressHydrationWarning>
+      <body
+        suppressHydrationWarning
+        className="min-h-screen bg-canvas-glow text-slate-900 antialiased flex flex-col selection:bg-indigo-500/20 selection:text-indigo-950"
+      >
         <Navbar />
         <main className="flex-1 pb-20 md:pb-8">{children}</main>
         <footer className="border-t border-slate-200/80 bg-white py-8 px-4 text-center text-xs text-slate-500">
