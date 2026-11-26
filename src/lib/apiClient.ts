@@ -94,7 +94,8 @@ class ApiClient {
   async solveDoubt(
     questionText: string,
     conversation: { role: "user" | "assistant"; content: string }[] = [],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ragOptions?: { branch?: string; subject_code?: string; module_number?: number }
   ): Promise<{
     intent?: string;
     topic?: string;
@@ -104,11 +105,20 @@ class ApiClient {
     concept: string;
     root_cause: string;
     subject: string;
+    grounded?: boolean;
+    abstained?: boolean;
+    citations?: { document_name: string; page_number?: number; subject_code: string; similarity: number }[];
   }> {
     const res = await fetch("/api/solve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: questionText, conversation }),
+      body: JSON.stringify({
+        question: questionText,
+        conversation,
+        ...(ragOptions?.branch ? { branch: ragOptions.branch } : {}),
+        ...(ragOptions?.subject_code ? { subject_code: ragOptions.subject_code } : {}),
+        ...(ragOptions?.module_number ? { module_number: ragOptions.module_number } : {}),
+      }),
       signal,
     });
     if (!res.ok) {
@@ -125,6 +135,9 @@ class ApiClient {
       concept: data.concept || data.topic || "Academic Concept",
       root_cause: data.root_cause || "",
       subject: data.subject || "General Education",
+      grounded: data.grounded ?? false,
+      abstained: data.abstained ?? false,
+      citations: data.citations ?? undefined,
     };
   }
 

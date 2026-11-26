@@ -16,10 +16,23 @@ import {
   AlertCircle,
   Square,
   Lock,
+  BookOpen,
+  ChevronDown,
 } from "lucide-react";
 import Link from "next/link";
 import { DoubtButton } from "@/components/evil-buttons/DoubtButton";
 import { RevealButton } from "@/components/evil-buttons/RevealButton";
+
+const SUBJECT_OPTIONS = [
+  { code: "",         label: "— No subject filter (general AI)" },
+  { code: "BMATS101", label: "M1 — Mathematics-I (Sem 1)" },
+  { code: "BMATS201", label: "M2 — Mathematics-II (Sem 2)" },
+  { code: "BCS301",   label: "M3 — Mathematics for CS (Sem 3)" },
+  { code: "BCS405A",  label: "DMS — Discrete Maths (Sem 4)" },
+  { code: "BCS304",   label: "DSA — Data Structures (Sem 3)" },
+  { code: "BCS502",   label: "CN — Computer Networks (Sem 5)" },
+  { code: "BCS503",   label: "TOC — Theory of Computation (Sem 5)" },
+];
 
 export default function TutorPage() {
   const [micState, setMicState] = useState<MicState>("idle");
@@ -34,6 +47,12 @@ export default function TutorPage() {
   const solveInProgressRef = useRef(false);
   const solveAbortRef = useRef<AbortController | null>(null);
   const conversationRef = useRef<{ role: "user" | "assistant"; content: string }[]>([]);
+
+  // RAG selectors — VTU 2022 Scheme
+  const [ragBranch, setRagBranch] = useState<"CSE" | "CSE-AIML">("CSE");
+  const [ragSubjectCode, setRagSubjectCode] = useState<string>("");  // empty = no RAG
+  const [ragCitations, setRagCitations] = useState<{ document_name: string; page_number?: number; subject_code: string }[]>([]);
+  const [isGrounded, setIsGrounded] = useState(false);
 
   const handleConfirmDoubt = async (textToSolve: string) => {
     const questionText = textToSolve.trim();
@@ -62,7 +81,8 @@ export default function TutorPage() {
       const solution = await apiClient.solveDoubt(
         questionText,
         conversationRef.current,
-        solveAbortRef.current.signal
+        solveAbortRef.current.signal,
+        ragSubjectCode ? { branch: ragBranch, subject_code: ragSubjectCode } : undefined
       );
       const answerText = solution.response || solution.spoken_answer || "";
       conversationRef.current = [
@@ -100,6 +120,10 @@ export default function TutorPage() {
         created_at: new Date().toISOString(),
       };
       setActiveQuestion(generatedQuestion);
+
+      // Update RAG grounding state
+      setIsGrounded((solution as any).grounded ?? false);
+      setRagCitations((solution as any).citations ?? []);
 
       try {
         const savedQuestion = await apiClient.createPrivateQuestion({
@@ -209,6 +233,35 @@ export default function TutorPage() {
           hiddenLabel="Privacy Guarantee"
           maskedValue="Student • Verified Anonymous"
         />
+      </div>
+
+      {/* VTU RAG Subject Selector */}
+      <div className="mb-6 flex flex-wrap items-center gap-3 p-4 rounded-xl border border-indigo-100 bg-indigo-50/60">
+        <BookOpen className="w-4 h-4 text-indigo-500 flex-shrink-0" />
+        <span className="text-xs font-semibold text-indigo-700">VTU 2022 RAG Mode</span>
+        {/* Branch selector */}
+        <select
+          value={ragBranch}
+          onChange={(e) => setRagBranch(e.target.value as "CSE" | "CSE-AIML")}
+          className="border border-indigo-200 rounded-lg px-2 py-1 text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300"
+        >
+          <option value="CSE">CSE</option>
+          <option value="CSE-AIML">CSE-AIML</option>
+        </select>
+        {/* Subject selector */}
+        <select
+          value={ragSubjectCode}
+          onChange={(e) => { setRagSubjectCode(e.target.value); setRagCitations([]); setIsGrounded(false); }}
+          className="border border-indigo-200 rounded-lg px-2 py-1 text-xs text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300"
+        >
+          {SUBJECT_OPTIONS.map((opt) => (
+            <option key={opt.code} value={opt.code}>{opt.label}</option>
+          ))}
+        </select>
+        {ragSubjectCode
+          ? <span className="text-[10px] text-indigo-600 font-medium">● Grounded on VTU material</span>
+          : <span className="text-[10px] text-slate-400">Select a subject to ground answers in VTU notes</span>
+        }
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -413,6 +466,28 @@ export default function TutorPage() {
                     Explanation steps:
                   </h4>
                   <MathStepRenderer steps={activeQuestion.steps} />
+                </div>
+              )}
+
+              {/* RAG: Abstention notice */}
+              {(activeQuestion as any).abstained && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2 cube-enter">
+                  <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>Could not find this in uploaded VTU material. The answer above is general knowledge and may not match your syllabus.</span>
+                </div>
+              )}
+
+              {/* RAG: Citations block */}
+              {isGrounded && ragCitations.length > 0 && (
+                <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 space-y-1.5 cube-enter">
+                  <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5" /> Grounded in VTU Material
+                  </p>
+                  {ragCitations.map((c, i) => (
+                    <p key={i} className="text-[10px] text-emerald-600">
+                      📄 {c.document_name}{c.page_number ? ` · p.${c.page_number}` : ""} · {c.subject_code}
+                    </p>
+                  ))}
                 </div>
               )}
 

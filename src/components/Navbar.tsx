@@ -17,6 +17,7 @@ import {
   Sparkles,
   ChevronDown,
   User as UserIcon,
+  ShieldCheck,
 } from "lucide-react";
 
 export default function Navbar() {
@@ -50,6 +51,11 @@ export default function Navbar() {
             href: "/faculty",
             label: "Faculty Pulse",
             icon: Activity,
+          },
+          {
+            href: "/admin",
+            label: "RAG Admin",
+            icon: ShieldCheck,
           },
         ]
       : []),

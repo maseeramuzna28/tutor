@@ -6,8 +6,13 @@ import {
   TutorIntent,
   LearningSolveResponse,
 } from '../types/database';
+import type { RAGContext, SourceCitation } from '../types/rag';
+import { formatContextForPrompt, buildCitations } from '../rag/retrieval';
 
-const SYSTEM_INSTRUCTION = `You are TUTO, an empathetic academic tutor for college students in India.
+// ============================================================
+// System instruction — base (no RAG)
+// ============================================================
+const BASE_SYSTEM_INSTRUCTION = `You are TUTO, an empathetic academic tutor for college students in India.
 For every user message, first classify its intent as exactly one of: question, learning_request, greeting, acknowledgement, clarification, unrelated.
 Use the recent conversation context to resolve follow-ups such as "explain that with an example". Do not treat an unrelated message as an academic request.
 Reply naturally and concisely to greetings and acknowledgements. Ask a short helpful follow-up for unrelated messages, without pretending they are academic questions.
@@ -29,6 +34,46 @@ Return only a JSON object with this shape:
       "step": 1,
       "title": "Title for this step",
       "explanation": "Detailed explanation",
+      "equation_or_code": "Optional math equation or code snippet"
+    }
+  ]
+}`;
+
+// ============================================================
+// System instruction — RAG-grounded variant
+// ============================================================
+const RAG_SYSTEM_INSTRUCTION = `You are TUTO, an empathetic academic tutor for VTU (Visvesvaraya Technological University) students in India.
+You will receive STUDY MATERIAL EXCERPTS from official VTU 2022 scheme notes and syllabi. You MUST follow these rules:
+
+GROUNDING & ACCURACY RULES (highest priority):
+1. Answer ONLY from the provided study material excerpts. Do not invent answers or use unverified external facts.
+2. If the answer cannot be found in the excerpts, respond with intent "question" and set "abstained" to true in your response. Begin the response with "I could not find this in the uploaded VTU material for this subject."
+3. Cite the source document name and page number in your steps wherever the information comes from (e.g. "[Source: BMATS101_Module1.pdf, page 12]").
+4. For mathematical derivations and calculations, show every single step with KaTeX LaTeX ($...$ or $$...$$) and double-check the final answer against the original question before completing.
+5. For Theory of Computation (TOC), formal definitions (states, transitions, alphabets, grammars) must strictly match VTU notations.
+6. For exam-oriented questions, structure answers marks-wise (e.g. "2-mark answer:", "5-mark answer:").
+
+STYLE RULES:
+- Use simple English, step-by-step explanations, and worked examples for complex concepts.
+- Format code in fenced markdown blocks with language identifier.
+- Support follow-up questions using conversation context.
+
+Classify intent as exactly one of: question, learning_request, greeting, acknowledgement, clarification, unrelated.
+Return only a JSON object:
+{
+  "intent": "one of the six intent labels",
+  "topic": "Short topic label",
+  "response": "Summary or conversational reply",
+  "concept": "Primary concept (academic only)",
+  "root_cause": "Likely prerequisite gap (academic only)",
+  "refresher": "Short refresher (academic only)",
+  "subject": "Subject name",
+  "abstained": false,
+  "steps": [
+    {
+      "step": 1,
+      "title": "Step title",
+      "explanation": "Explanation citing source",
       "equation_or_code": "Optional math equation or code snippet"
     }
   ]
@@ -62,7 +107,7 @@ function requiredText(value: unknown, field: string): string {
   return value.trim();
 }
 
-export function parseTutorResponse(responseText: string, question: string): SolveResponse {
+export function parseTutorResponse(responseText: string, question: string): SolveResponse & { abstained?: boolean } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(responseText);
@@ -77,9 +122,27 @@ export function parseTutorResponse(responseText: string, question: string): Solv
   const intent = parsed.intent as TutorIntent;
   const topic = typeof parsed.topic === 'string' ? parsed.topic.trim() : '';
   const response = requiredText(parsed.response, 'response');
+  const abstained = parsed.abstained === true;
 
   if (intent === 'greeting' || intent === 'acknowledgement' || intent === 'unrelated') {
     return { intent, topic, response };
+  }
+
+  // When model abstains because topic is not in uploaded material, steps can be empty
+  if (abstained) {
+    return {
+      intent,
+      topic,
+      response,
+      spoken_answer: response,
+      concept: typeof parsed.concept === 'string' && parsed.concept.trim() ? parsed.concept.trim() : 'Out of Syllabus',
+      root_cause: typeof parsed.root_cause === 'string' ? parsed.root_cause.trim() : '',
+      refresher: typeof parsed.refresher === 'string' ? parsed.refresher.trim() : '',
+      subject: typeof parsed.subject === 'string' && parsed.subject.trim() ? parsed.subject.trim() : 'VTU Curriculum',
+      steps: Array.isArray(parsed.steps) ? (parsed.steps as QuestionStep[]) : [],
+      abstained: true,
+      disclaimer: 'This topic was not found in the uploaded VTU study material.',
+    };
   }
 
   if (!Array.isArray(parsed.steps) || parsed.steps.length === 0 || parsed.steps.length > 12) {
@@ -101,7 +164,7 @@ export function parseTutorResponse(responseText: string, question: string): Solv
 
   const subject = requiredText(parsed.subject, 'subject');
   const isMedicalOrLegal = /medicine|medical|symptom|legal|law|statute/i.test(`${subject} ${question}`);
-  const learningResponse: LearningSolveResponse = {
+  const learningResponse: LearningSolveResponse & { abstained?: boolean } = {
     intent,
     topic,
     response,
@@ -111,15 +174,88 @@ export function parseTutorResponse(responseText: string, question: string): Solv
     refresher: requiredText(parsed.refresher, 'refresher'),
     subject,
     steps,
+    abstained,
     disclaimer: isMedicalOrLegal
       ? 'Learning aid only. Not professional medical or legal advice.'
-      : 'AI-generated academic explanation. Verify key proofs and steps with course material.',
+      : abstained
+        ? 'This topic was not found in the uploaded VTU study material.'
+        : 'Answer grounded in uploaded VTU 2022 study material. Verify with your textbooks.',
   };
 
   return learningResponse;
 }
 
-export async function solveAcademicDoubt(input: SolveRequest): Promise<SolveResponse> {
+export interface SolveOptions {
+  ragContext?: RAGContext | null;
+}
+
+export type SolveResultWithMeta = SolveResponse & {
+  grounded: boolean;
+  abstained: boolean;
+  citations?: SourceCitation[];
+  fallback_used?: boolean;
+  note?: string;
+  model_used?: string;
+};
+
+function isRetryableError(err: unknown): boolean {
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase();
+    if (msg.includes('429') || msg.includes('503') || msg.includes('500') || msg.includes('high demand') || msg.includes('unavailable') || msg.includes('quota') || msg.includes('rate limit')) {
+      return true;
+    }
+  }
+  const status = typeof err === 'object' && err !== null && 'status' in err
+    ? (err as { status: unknown }).status
+    : undefined;
+  if (typeof status === 'number' && (status === 429 || status === 503 || status >= 500)) {
+    return true;
+  }
+  return false;
+}
+
+function sleepWithJitter(baseMs: number, attempt: number): Promise<void> {
+  const backoff = baseMs * Math.pow(2, attempt - 1);
+  const jitter = Math.floor(Math.random() * backoff * 0.3);
+  return new Promise((resolve) => setTimeout(resolve, backoff + jitter));
+}
+
+async function executeGeminiCall(
+  ai: GoogleGenAI,
+  model: string,
+  prompt: string,
+  systemInstruction: string,
+  isGrounded: boolean,
+  timeoutMs = 30_000
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        maxOutputTokens: 2500,
+        temperature: isGrounded ? 0.1 : 0.3,
+        abortSignal: controller.signal,
+      },
+    });
+    const text = response.text;
+    if (!text || text.trim().length === 0) {
+      throw new Error('Gemini returned an empty response.');
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function solveAcademicDoubt(
+  input: SolveRequest,
+  options: SolveOptions = {}
+): Promise<SolveResultWithMeta> {
   const question = typeof input?.question === 'string' ? input.question.trim() : '';
   if (!question || question.length > 2000) {
     throw new Error('Question must contain between 1 and 2000 characters.');
@@ -144,50 +280,102 @@ export async function solveAcademicDoubt(input: SolveRequest): Promise<SolveResp
     throw new Error('GEMINI_API_KEY is not configured in the server environment.');
   }
 
-  const modelName = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const { ragContext } = options;
+  const isGrounded = !!(ragContext && ragContext.chunks.length > 0);
+
+  const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+
   const history = conversation.map((turn) => `${turn.role === 'user' ? 'Student' : 'TUTO'}: ${turn.content}`).join('\n');
-  const prompt = `${history ? `Recent conversation:\n${history}\n\n` : ''}Current student message:\n${question}${input.style ? `\n\n${styles[input.style]}` : ''}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30_000);
 
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        maxOutputTokens: 2500,
-        temperature: 0.3,
-        abortSignal: controller.signal,
-      },
-    });
-
-    const responseText = response.text;
-    if (!responseText) {
-      throw new Error('Gemini returned an empty response.');
-    }
-
-    return parseTutorResponse(responseText, question);
-  } catch (error) {
-    if (controller.signal.aborted) {
-      throw new Error('Gemini request timed out. Please try again.');
-    }
-
-    if (error instanceof Error && error.message.startsWith('Gemini returned')) {
-      throw error;
-    }
-
-    const status = isRecord(error) && typeof error.status === 'number' ? error.status : undefined;
-    if (status === 429) {
-      throw new Error('Gemini rate limit or quota reached. Please try again later.');
-    }
-
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.error('Gemini request failed:', errorName);
-    throw new Error('Gemini request failed. Please try again later.');
-  } finally {
-    clearTimeout(timeout);
+  // Build prompt — inject RAG context if available
+  let prompt = '';
+  if (history) {
+    prompt += `Recent conversation:\n${history}\n\n`;
   }
+  if (isGrounded) {
+    const contextBlock = formatContextForPrompt(ragContext!);
+    prompt += `STUDY MATERIAL EXCERPTS (use ONLY these to answer):\n${contextBlock}\n\n`;
+  }
+  prompt += `Current student message:\n${question}`;
+  if (input.style) {
+    prompt += `\n\n${styles[input.style]}`;
+  }
+
+  const systemInstruction = isGrounded ? RAG_SYSTEM_INSTRUCTION : BASE_SYSTEM_INSTRUCTION;
+  const ai = new GoogleGenAI({ apiKey });
+
+  const startTime = Date.now();
+  let usedModel = primaryModel;
+  let fallbackUsed = false;
+  let retriesCount = 0;
+  let responseText = '';
+
+  // 1. Attempt primary model with up to 3 retries on 429/503/5xx
+  const MAX_PRIMARY_RETRIES = 3;
+  let primaryError: unknown = null;
+
+  for (let attempt = 1; attempt <= MAX_PRIMARY_RETRIES; attempt++) {
+    try {
+      responseText = await executeGeminiCall(ai, primaryModel, prompt, systemInstruction, isGrounded);
+      usedModel = primaryModel;
+      break;
+    } catch (err) {
+      primaryError = err;
+      retriesCount++;
+      if (isRetryableError(err) && attempt < MAX_PRIMARY_RETRIES) {
+        console.warn(`[Tutor] Primary model ${primaryModel} attempt ${attempt} failed (retryable). Backing off…`);
+        await sleepWithJitter(1000, attempt);
+      } else {
+        break;
+      }
+    }
+  }
+
+  // 2. If primary failed after retries, engage fallback model for this single request
+  if (!responseText) {
+    console.warn(`[Tutor] Primary model ${primaryModel} failed after retries. Engaging fallback model: ${fallbackModel}.`);
+    try {
+      responseText = await executeGeminiCall(ai, fallbackModel, prompt, systemInstruction, isGrounded);
+      usedModel = fallbackModel;
+      fallbackUsed = true;
+    } catch (fallbackErr) {
+      // Both failed: report friendly error without leaking internal details
+      console.error('[Tutor] Both primary and fallback models failed:', fallbackErr);
+      const isRateOrBusy = isRetryableError(primaryError) || isRetryableError(fallbackErr);
+      if (isRateOrBusy) {
+        throw new Error('The AI tutor is currently busy handling high demand. Please try again shortly.');
+      }
+      throw new Error('The AI service is temporarily unavailable. Please try again shortly.');
+    }
+  }
+
+  // 3. Server-side execution telemetry (strictly anonymised — NO student PII logged)
+  console.log('[Tutor Execution Log]', JSON.stringify({
+    model_used: usedModel,
+    primary_model: primaryModel,
+    fallback_used: fallbackUsed,
+    retries_count: retriesCount,
+    duration_ms: Date.now() - startTime,
+    grounded: isGrounded,
+    status: 'success',
+  }));
+
+  const parsed = parseTutorResponse(responseText, question);
+  const abstained = (parsed as any).abstained === true;
+  const citations = isGrounded ? buildCitations(ragContext!) : undefined;
+
+  const fallbackNote = fallbackUsed
+    ? 'Quick answer mode: this answer was generated with a faster model due to high demand.'
+    : undefined;
+
+  return {
+    ...parsed,
+    grounded: isGrounded,
+    abstained,
+    citations,
+    fallback_used: fallbackUsed,
+    note: fallbackNote,
+    model_used: usedModel,
+  };
 }
