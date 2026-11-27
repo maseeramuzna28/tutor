@@ -40,6 +40,9 @@ export interface Question {
   answers_count?: number;
   upvotes_count?: number;
   has_upvoted?: boolean;
+  marks?: "auto" | 2 | 5 | 8 | 10;
+  estimated_marks_distribution?: { section: string; marks: number }[];
+  is_official_marking_scheme?: boolean;
 }
 
 export interface Answer {

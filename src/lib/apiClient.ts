@@ -99,7 +99,7 @@ class ApiClient {
     questionText: string,
     conversation: { role: "user" | "assistant"; content: string }[] = [],
     signal?: AbortSignal,
-    ragOptions?: { branch?: string; subject_code?: string; module_number?: number }
+    ragOptions?: { branch?: string; subject_code?: string; module_number?: number; marks?: "auto" | 2 | 5 | 8 | 10 }
   ): Promise<{
     intent?: string;
     topic?: string;
@@ -112,6 +112,10 @@ class ApiClient {
     grounded?: boolean;
     abstained?: boolean;
     citations?: { document_name: string; page_number?: number; subject_code: string; similarity: number }[];
+    marks?: "auto" | 2 | 5 | 8 | 10;
+    estimated_marks_distribution?: { section: string; marks: number }[];
+    is_official_marking_scheme?: boolean;
+    duration_ms?: number;
   }> {
     const res = await fetch("/api/solve", {
       method: "POST",
@@ -122,6 +126,7 @@ class ApiClient {
         ...(ragOptions?.branch ? { branch: ragOptions.branch } : {}),
         ...(ragOptions?.subject_code ? { subject_code: ragOptions.subject_code } : {}),
         ...(ragOptions?.module_number ? { module_number: ragOptions.module_number } : {}),
+        ...(ragOptions?.marks ? { marks: ragOptions.marks } : {}),
       }),
       signal,
     });
@@ -142,6 +147,10 @@ class ApiClient {
       grounded: data.grounded ?? false,
       abstained: data.abstained ?? false,
       citations: data.citations ?? undefined,
+      marks: data.marks ?? undefined,
+      estimated_marks_distribution: data.estimated_marks_distribution ?? undefined,
+      is_official_marking_scheme: data.is_official_marking_scheme ?? false,
+      duration_ms: data.duration_ms ?? undefined,
     };
   }
 

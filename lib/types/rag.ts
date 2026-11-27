@@ -3,9 +3,15 @@
 
 export type VTUScheme = '2022';
 export type VTUBranch = 'CSE' | 'CSE-AIML';
+export type VTUMarksMode = 'auto' | 2 | 5 | 8 | 10;
 export type DocType = 'syllabus' | 'notes' | 'model_qp' | 'pyq' | 'other';
 export type DocumentStatus = 'pending' | 'processing' | 'done' | 'failed';
 export type IngestionJobStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface EstimatedMarkItem {
+  section: string;
+  marks: number;
+}
 
 // ---- Subjects ----
 
@@ -121,6 +127,7 @@ export interface RAGSolveRequest {
   branch?: VTUBranch;        // e.g. 'CSE-AIML'
   subject_code?: string;     // e.g. 'BCS304' — if provided, RAG is activated
   module_number?: number;    // optional further scope
+  marks?: VTUMarksMode;      // 'auto' | 2 | 5 | 8 | 10
 }
 
 /** Source citation returned with a RAG-grounded answer */
@@ -152,6 +159,10 @@ export interface RAGSolveResponse {
   fallback_used?: boolean;        // true if fallback model was engaged
   note?: string;                  // e.g. "Quick answer mode: this answer was generated with a faster model."
   model_used?: string;            // model ID that produced the response
+  marks?: VTUMarksMode;
+  estimated_marks_distribution?: EstimatedMarkItem[];
+  is_official_marking_scheme?: boolean;
+  duration_ms?: number;
 }
 
 // ---- Admin ----

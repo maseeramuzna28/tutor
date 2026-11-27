@@ -35,8 +35,13 @@ export async function rewriteFollowUpQuery(
     return trimmed;
   }
 
-  // Check if question is likely a follow-up (short, contains demonstratives or question particles)
-  const isFollowUpPattern = /^(and|so|what about|how about|explain that|give an example|why|can you|what is the time complexity|solve this|show steps|prove it|continue)\b/i.test(trimmed) || trimmed.length < 25;
+  // Check if question is likely a follow-up (pronouns, demonstratives, question starters, or marks reformulation)
+  const isFollowUpPattern =
+    /\b(?:its|it|this|that|these|those|their|them|same|previous|above|the latter|the former)\b/i.test(trimmed) ||
+    /^(?:and|so|what about|how about|explain that|give an example|why|can you|what is the time complexity|solve this|show steps|prove it|continue|now give|give me|convert to|format for)\b/i.test(trimmed) ||
+    /\b(?:2|5|8|10)\s*marks?\b/i.test(trimmed) ||
+    trimmed.length < 35;
+
   if (!isFollowUpPattern) {
     return trimmed;
   }
@@ -89,6 +94,15 @@ export async function retrieveContext(
     min_similarity = MIN_SIMILARITY,
   } = options;
 
+  // Infer module number from question text if not explicitly supplied (e.g. "Module 2 question")
+  let targetModuleNumber = module_number;
+  if (targetModuleNumber == null) {
+    const modMatch = question.match(/\b(?:module|mod)[\s-]*([1-5])\b/i);
+    if (modMatch) {
+      targetModuleNumber = parseInt(modMatch[1], 10);
+    }
+  }
+
   // Check if Supabase is configured
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -113,7 +127,7 @@ export async function retrieveContext(
     p_query_embedding: queryEmbedding,
     p_subject_code: subject_code,
     p_scheme: scheme,
-    p_module_number: module_number ?? null,
+    p_module_number: targetModuleNumber ?? null,
     p_match_count: match_count,
     p_min_similarity: min_similarity,
   });

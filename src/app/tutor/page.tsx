@@ -18,6 +18,8 @@ import {
   Lock,
   BookOpen,
   ChevronDown,
+  GraduationCap,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { DoubtButton } from "@/components/evil-buttons/DoubtButton";
@@ -51,8 +53,10 @@ export default function TutorPage() {
   // RAG selectors — VTU 2022 Scheme
   const [ragBranch, setRagBranch] = useState<"CSE" | "CSE-AIML">("CSE");
   const [ragSubjectCode, setRagSubjectCode] = useState<string>("");  // empty = no RAG
+  const [ragMarks, setRagMarks] = useState<"auto" | 2 | 5 | 8 | 10>("auto");
   const [ragCitations, setRagCitations] = useState<{ document_name: string; page_number?: number; subject_code: string }[]>([]);
   const [isGrounded, setIsGrounded] = useState(false);
+  const [durationMs, setDurationMs] = useState<number | null>(null);
 
   const handleConfirmDoubt = async (textToSolve: string) => {
     const questionText = textToSolve.trim();
@@ -82,7 +86,9 @@ export default function TutorPage() {
         questionText,
         conversationRef.current,
         solveAbortRef.current.signal,
-        ragSubjectCode ? { branch: ragBranch, subject_code: ragSubjectCode } : undefined
+        ragSubjectCode
+          ? { branch: ragBranch, subject_code: ragSubjectCode, marks: ragMarks }
+          : { marks: ragMarks }
       );
       const answerText = solution.response || solution.spoken_answer || "";
       conversationRef.current = [
@@ -118,7 +124,11 @@ export default function TutorPage() {
         resolution_status: "open",
         college: "",
         created_at: new Date().toISOString(),
+        marks: (solution as any).marks,
+        estimated_marks_distribution: (solution as any).estimated_marks_distribution,
+        is_official_marking_scheme: (solution as any).is_official_marking_scheme,
       };
+      setDurationMs((solution as any).duration_ms ?? null);
       setActiveQuestion(generatedQuestion);
 
       // Update RAG grounding state
@@ -257,6 +267,22 @@ export default function TutorPage() {
           {SUBJECT_OPTIONS.map((opt) => (
             <option key={opt.code} value={opt.code}>{opt.label}</option>
           ))}
+        </select>
+        {/* Marks selector */}
+        <select
+          value={ragMarks}
+          onChange={(e) => {
+            const v = e.target.value;
+            setRagMarks(v === "auto" ? "auto" : (Number(v) as 2 | 5 | 8 | 10));
+          }}
+          className="border border-indigo-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 bg-white font-medium focus:outline-none focus:ring-2 focus:ring-indigo-300"
+          title="VTU Examination Marks Target"
+        >
+          <option value="auto">Auto (Smart Exam Detection)</option>
+          <option value="2">2 Marks (Crisp Definition)</option>
+          <option value="5">5 Marks (Short Notes / Comparison)</option>
+          <option value="8">8 Marks (Architecture & Derivation)</option>
+          <option value="10">10 Marks (Full Comprehensive Solution)</option>
         </select>
         {ragSubjectCode
           ? <span className="text-[10px] text-indigo-600 font-medium">● Grounded on VTU material</span>
@@ -412,10 +438,24 @@ export default function TutorPage() {
               {/* Question Header */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <span className="craft-badge craft-badge-blue">
-                    <Tag className="h-3 w-3" />
-                    {activeQuestion.concept}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="craft-badge craft-badge-blue">
+                      <Tag className="h-3 w-3" />
+                      {activeQuestion.concept}
+                    </span>
+                    {activeQuestion.marks && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                        <GraduationCap className="h-3 w-3 text-indigo-600" />
+                        {activeQuestion.marks} Marks Format
+                      </span>
+                    )}
+                    {durationMs != null && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-600">
+                        <Zap className="h-2.5 w-2.5 text-amber-500" />
+                        {(durationMs / 1000).toFixed(1)}s
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[11px] font-medium text-slate-500">{activeQuestion.subject}</span>
                 </div>
                 <h3 className="text-base font-bold text-slate-900 tracking-tight">{activeQuestion.text}</h3>
@@ -448,6 +488,31 @@ export default function TutorPage() {
                   {activeQuestion.spoken_answer}
                 </p>
               </div>
+
+              {/* Estimated Marks Distribution Structure */}
+              {activeQuestion.estimated_marks_distribution && activeQuestion.estimated_marks_distribution.length > 0 && (
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-3.5 text-xs cube-enter">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold text-indigo-900 flex items-center gap-1.5">
+                      <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
+                      {activeQuestion.is_official_marking_scheme ? "Official Marking Scheme" : "Estimated Answer Structure"}
+                    </span>
+                    <span className="text-[10px] font-medium text-slate-500 bg-white/80 border border-indigo-100 px-2 py-0.5 rounded-full">
+                      {activeQuestion.is_official_marking_scheme ? "VTU Official" : "Estimated Guide"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
+                    {activeQuestion.estimated_marks_distribution.map((item, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-2 rounded-lg bg-white border border-indigo-100 shadow-2xs">
+                        <span className="text-slate-700 font-medium truncate text-[11px]">{item.section}</span>
+                        <span className="ml-2 font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded text-[10px] shrink-0 border border-indigo-100">
+                          {item.marks} {item.marks === 1 ? "mark" : "marks"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Conceptual Mechanism Identified */}
               {activeQuestion.root_cause && (

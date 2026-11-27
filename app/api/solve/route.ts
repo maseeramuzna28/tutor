@@ -48,6 +48,16 @@ export async function POST(req: NextRequest) {
       return apiError(`Invalid subject_code. Valid codes: ${VALID_SUBJECT_CODES.join(', ')}.`, 400);
     }
 
+    // Validate marks if provided
+    let marks: 'auto' | 2 | 5 | 8 | 10 | undefined = undefined;
+    if (body.marks !== undefined) {
+      const parsedMarks = body.marks === 'auto' ? 'auto' : Number(body.marks);
+      if (parsedMarks !== 'auto' && ![2, 5, 8, 10].includes(parsedMarks as number)) {
+        return apiError("Invalid marks. Must be 'auto', 2, 5, 8, or 10.", 400);
+      }
+      marks = parsedMarks as 'auto' | 2 | 5 | 8 | 10;
+    }
+
     if (body.conversation !== undefined && (
       !Array.isArray(body.conversation) ||
       body.conversation.length > 6 ||
@@ -105,13 +115,18 @@ export async function POST(req: NextRequest) {
     const solveRequest: SolveRequest = {
       question: body.question,
       style: body.style,
+      marks,
       conversation: body.conversation,
     };
 
-    const response = await solveAcademicDoubt(solveRequest, { ragContext });
+    const response = await solveAcademicDoubt(solveRequest, { ragContext, marks });
 
     return apiSuccess({
       ...response,
+      marks: response.target_marks || marks || 'auto',
+      estimated_marks_distribution: response.estimated_marks_distribution,
+      is_official_marking_scheme: response.is_official_marking_scheme ?? false,
+      duration_ms: response.duration_ms,
       rag_subject_code: body.subject_code?.toUpperCase() ?? null,
       rag_branch: body.branch ?? null,
     }, 200);

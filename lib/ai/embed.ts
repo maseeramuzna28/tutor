@@ -136,11 +136,12 @@ export async function embedBatch(
 // Prevents re-embedding identical questions on rapid re-submissions.
 // Cache is intentionally small — evict oldest when over limit.
 // ----------------------------------------------------------------
-const QUERY_CACHE_MAX = 50;
+const QUERY_CACHE_MAX = 100;
 const queryCache = new Map<string, number[]>();
 
 export async function embedQuery(question: string): Promise<number[]> {
-  const key = `${EMBEDDING_MODEL}:${EMBEDDING_DIM}:${question.trim()}`;
+  const normalized = question.trim().toLowerCase();
+  const key = `${EMBEDDING_MODEL}:${EMBEDDING_DIM}:${normalized}`;
   if (queryCache.has(key)) {
     return queryCache.get(key)!;
   }

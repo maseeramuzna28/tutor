@@ -130,6 +130,7 @@ export interface Badge {
 export interface SolveRequest {
   question: string;
   style?: 'simpler' | 'analogy' | 'worked_example';
+  marks?: 'auto' | 2 | 5 | 8 | 10;
   conversation?: {
     role: 'user' | 'assistant';
     content: string;
@@ -163,6 +164,9 @@ export interface LearningSolveResponse extends TutorResponseBase {
   refresher: string;
   subject: string;
   disclaimer?: string;
+  marks?: 'auto' | 2 | 5 | 8 | 10;
+  estimated_marks_distribution?: { section: string; marks: number }[];
+  is_official_marking_scheme?: boolean;
 }
 
 export type SolveResponse = ConversationalSolveResponse | LearningSolveResponse;
