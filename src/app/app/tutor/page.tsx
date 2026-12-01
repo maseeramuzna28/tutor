@@ -166,13 +166,13 @@ function AnswerView({
         </div>
       )}
 
-      {/* Verified VTU 2022 Scheme PDF Citations */}
+      {/* Verified VTU 2022 Scheme PDF Citations or Uploaded PDF Evidence Citations */}
       {(answer as any).citations && (answer as any).citations.length > 0 && (
         <div style={{
           marginBottom: "16px",
           padding: "10px 14px",
-          background: "rgba(16, 185, 129, 0.08)",
-          border: "1px solid rgba(16, 185, 129, 0.3)",
+          background: (answer as any).foundInPdf === false ? "rgba(239, 68, 68, 0.08)" : "rgba(16, 185, 129, 0.08)",
+          border: (answer as any).foundInPdf === false ? "1px solid rgba(239, 68, 68, 0.35)" : "1px solid rgba(16, 185, 129, 0.3)",
           borderRadius: "4px"
         }}>
           <div style={{
@@ -181,14 +181,19 @@ function AnswerView({
             fontWeight: "bold",
             textTransform: "uppercase",
             letterSpacing: "0.05em",
-            color: "#065f46",
+            color: (answer as any).foundInPdf === false ? "#991b1b" : "#065f46",
             marginBottom: "4px"
           }}>
-            Verified VTU 2022 Scheme Syllabus Citations
+            {(answer as any).isUploadedPdf
+              ? ((answer as any).foundInPdf === false
+                  ? "Uploaded PDF Checked — Requested Topic Not Found in Document"
+                  : `Uploaded PDF Evidence Citations (${(answer as any).totalPages || 1} Pages Scanned)`)
+              : "Verified VTU 2022 Scheme Syllabus Citations"}
           </div>
           {(answer as any).citations.map((c: any, i: number) => (
-            <div key={i} style={{ fontSize: "12px", fontFamily: "var(--font-mono, monospace)", color: "#047857" }}>
+            <div key={i} style={{ fontSize: "12px", fontFamily: "var(--font-mono, monospace)", color: (answer as any).foundInPdf === false ? "#b91c1c" : "#047857", marginBottom: "2px" }}>
               📄 {c.document_name}{c.page_number ? ` · p.${c.page_number}` : ""} · {c.subject_code}
+              {c.excerpt ? <span style={{ display: "block", fontSize: "11px", opacity: 0.85, fontStyle: "italic" }}>&ldquo;{c.excerpt}&rdquo;</span> : null}
             </div>
           ))}
         </div>
@@ -540,7 +545,13 @@ function VoicePanel({ onUse }: { onUse: (t: string) => void }) {
   );
 }
 
-function PdfUploadPanel({ onAnalyzed }: { onAnalyzed: (solution: any) => void }) {
+function PdfUploadPanel({
+  onAnalyzed,
+  marks,
+}: {
+  onAnalyzed: (solution: any, uploadedFile: File, initialQuestion: string) => void;
+  marks: string;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [prompt, setPrompt] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -560,6 +571,9 @@ function PdfUploadPanel({ onAnalyzed }: { onAnalyzed: (solution: any) => void })
     if (prompt.trim()) {
       formData.append("question", prompt.trim());
     }
+    if (marks && marks !== "auto") {
+      formData.append("marks", marks);
+    }
 
     try {
       const res = await fetch("/api/pdf/analyze", {
@@ -572,7 +586,7 @@ function PdfUploadPanel({ onAnalyzed }: { onAnalyzed: (solution: any) => void })
       }
       const json = await res.json();
       const data = json.data || json;
-      onAnalyzed(data);
+      onAnalyzed(data, file, prompt.trim());
     } catch (err: any) {
       setError(err.message || "Failed to analyze PDF.");
     } finally {
@@ -583,18 +597,18 @@ function PdfUploadPanel({ onAnalyzed }: { onAnalyzed: (solution: any) => void })
   return (
     <div className="voice-panel" style={{ maxWidth: "46rem" }}>
       <p className="meta" style={{ marginBottom: "16px" }}>
-        Upload a lecture note, research paper, or assignment PDF. TUTO will deconstruct its foundational theorems, extract knowledge gaps, and construct an interactive Socratic execution flowchart.
+        Upload any PDF, lecture notes, textbook chapter, or image. TUTO reads the entire document page-by-page and answers every question strictly from the uploaded PDF with page citations.
       </p>
 
       {error && <p className="notice notice--error" role="alert">{error}</p>}
 
       <form onSubmit={handleUpload}>
         <div className="field">
-          <label htmlFor="pdf-doc">PDF Document</label>
+          <label htmlFor="pdf-doc">PDF or Study Material Document</label>
           <input
             id="pdf-doc"
             type="file"
-            accept=".pdf,application/pdf"
+            accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.txt,.md"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
             style={{
               padding: "16px",
@@ -611,13 +625,13 @@ function PdfUploadPanel({ onAnalyzed }: { onAnalyzed: (solution: any) => void })
         </div>
 
         <div className="field" style={{ marginTop: "16px" }}>
-          <label htmlFor="pdf-focus">Optional Question or Focus (Leave blank for full chapter analysis)</label>
+          <label htmlFor="pdf-focus">Question About This PDF (Leave blank to summarize the entire PDF)</label>
           <input
             id="pdf-focus"
             type="text"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="e.g. Explain the convergence proof in section 2, or what are the edge cases?"
+            placeholder="e.g. Explain the convergence proof in section 2, or answer question 3 from this PDF"
           />
         </div>
 
@@ -627,12 +641,46 @@ function PdfUploadPanel({ onAnalyzed }: { onAnalyzed: (solution: any) => void })
             className="btn btn--primary"
             disabled={!file || uploading}
           >
-            {uploading ? "Deconstructing PDF…" : "Analyze PDF with Socratic Tutor"} <ArrowRight />
+            {uploading ? "Reading Entire PDF…" : "Analyze Entire PDF & Answer"} <ArrowRight />
           </button>
         </div>
       </form>
     </div>
   );
+}
+
+interface ActivePdfContext {
+  fileName: string;
+  totalPages: number;
+  pages: Array<{ pageNumber: number; text: string }>;
+  isScanned: boolean;
+  file: File;
+}
+
+function mapPdfDataToAnswer(data: any, questionLabel: string) {
+  return {
+    id: `pdf-${Date.now()}`,
+    question: questionLabel,
+    isDemo: false,
+    isUploadedPdf: true,
+    foundInPdf: data.foundInPdf !== false,
+    totalPages: data.totalPages || 1,
+    model: `PDF Grounded (${data.totalPages || 1} pages)`,
+    subject: data.subject,
+    concept: data.concept,
+    root_cause: data.root_cause,
+    spoken_answer: data.spoken_answer || data.summary,
+    citations: data.citations || [],
+    quick_revision: data.quick_revision,
+    estimated_marks_distribution: data.estimated_marks_distribution,
+    flowchart: data.flowchart,
+    steps: (data.steps || []).map((s: any) => ({
+      title: s.page_reference ? `${s.title} (${s.page_reference})` : s.title,
+      body: s.explanation,
+      latex: s.equation_or_code,
+    })),
+    analogy: data.analogy,
+  };
 }
 
 function TutorContent() {
@@ -645,46 +693,82 @@ function TutorContent() {
   const [shown, setShown] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [activePdf, setActivePdf] = useState<ActivePdfContext | null>(null);
   const conversationHistoryRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
   const history = useAsync(() => tutor.history(), []);
 
-  const onPdfAnalyzed = (data: any) => {
-    setQuestion(`Analysis of ${data.fileName}`);
-    setAnswer({
-      id: `pdf-${Date.now()}`,
-      question: data.concept ? `${data.concept} (${data.fileName})` : data.fileName,
-      isDemo: false,
-      subject: data.subject,
-      concept: data.concept,
-      root_cause: data.root_cause,
-      flowchart: data.flowchart,
-      steps: (data.steps || []).map((s: any) => ({
-        title: s.title,
-        body: s.explanation,
-        latex: s.equation_or_code,
-      })),
-      analogy: data.analogy,
+  const onPdfAnalyzed = (data: any, uploadedFile: File, initialQuestion: string) => {
+    setActivePdf({
+      fileName: data.fileName || uploadedFile.name,
+      totalPages: data.totalPages || 1,
+      pages: Array.isArray(data.pages) ? data.pages : [],
+      isScanned: Boolean(data.isScanned),
+      file: uploadedFile,
     });
-    setShown(1);
+
+    const label = initialQuestion || `Full PDF Analysis: ${data.fileName || uploadedFile.name}`;
+    const mapped = mapPdfDataToAnswer(data, label);
+    conversationHistoryRef.current = [
+      { role: "user", content: label },
+      { role: "assistant", content: mapped.spoken_answer || data.summary || "" },
+    ];
+    setQuestion(initialQuestion);
+    setAnswer(mapped);
+    setShown(mapped.steps?.length || 1);
     setTab("ask");
   };
 
   const ask = async (q?: string) => {
     const text = (q !== undefined ? q : question).trim();
-    if (text.length < 5) {
+    if (text.length < 3) {
       setError("Write at least a few words so the question is clear.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const a = await tutor.ask({
-        question: text,
-        marks: marks === "auto" ? undefined : Number(marks),
-        subject_code: subjectCode || undefined,
-        branch,
-        history: conversationHistoryRef.current,
-      });
+      let a: any;
+
+      if (activePdf) {
+        // Strictly answer from the entire uploaded PDF
+        let res: Response;
+        if (activePdf.isScanned || activePdf.pages.length === 0) {
+          const fd = new FormData();
+          fd.append("file", activePdf.file);
+          fd.append("question", text);
+          if (marks !== "auto") fd.append("marks", marks);
+          fd.append("conversation", JSON.stringify(conversationHistoryRef.current));
+          res = await fetch("/api/pdf/analyze", { method: "POST", body: fd });
+        } else {
+          res = await fetch("/api/pdf/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fileName: activePdf.fileName,
+              totalPages: activePdf.totalPages,
+              pages: activePdf.pages,
+              question: text,
+              marks: marks === "auto" ? "auto" : Number(marks),
+              conversation: conversationHistoryRef.current,
+            }),
+          });
+        }
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || "Failed to answer from uploaded PDF.");
+        }
+        const json = await res.json();
+        a = mapPdfDataToAnswer(json.data || json, text);
+      } else {
+        a = await tutor.ask({
+          question: text,
+          marks: marks === "auto" ? undefined : Number(marks),
+          subject_code: subjectCode || undefined,
+          branch,
+          history: conversationHistoryRef.current,
+        });
+      }
 
       conversationHistoryRef.current = [
         ...conversationHistoryRef.current,
@@ -694,9 +778,9 @@ function TutorContent() {
 
       setQuestion(text);
       setAnswer(a);
-      setShown(a.steps ? a.steps.length : 1);
+      setShown(a.steps ? Math.max(1, a.steps.length) : 1);
       setTab("ask");
-      history.reload();
+      if (!activePdf) history.reload();
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -733,6 +817,36 @@ function TutorContent() {
         />
 
         <TabPanel idPrefix="tutor" id="ask" value={tab}>
+          {activePdf && (
+            <div style={{
+              maxWidth: "48rem",
+              marginBottom: "16px",
+              padding: "12px 16px",
+              background: "rgba(16, 185, 129, 0.08)",
+              border: "1px solid rgba(16, 185, 129, 0.35)",
+              borderRadius: "4px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}>
+              <div style={{ fontSize: "12px", fontFamily: "var(--font-mono, monospace)", color: "#065f46" }}>
+                <strong>📄 PDF Mode Active:</strong> {activePdf.fileName} ({activePdf.totalPages} {activePdf.totalPages === 1 ? "page" : "pages"} loaded) — Answers are strictly grounded in this PDF.
+              </div>
+              <button
+                type="button"
+                className="btn-text"
+                style={{ fontSize: "11px", color: "#991b1b", textDecoration: "underline" }}
+                onClick={() => {
+                  setActivePdf(null);
+                  conversationHistoryRef.current = [];
+                }}
+              >
+                Clear PDF
+              </button>
+            </div>
+          )}
           <form
             className="form"
             style={{ maxWidth: "48rem" }}
@@ -880,7 +994,7 @@ function TutorContent() {
         </TabPanel>
 
         <TabPanel idPrefix="tutor" id="pdf" value={tab}>
-          <PdfUploadPanel onAnalyzed={onPdfAnalyzed} />
+          <PdfUploadPanel onAnalyzed={onPdfAnalyzed} marks={marks} />
         </TabPanel>
 
         <TabPanel idPrefix="tutor" id="voice" value={tab}>

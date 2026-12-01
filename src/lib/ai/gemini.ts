@@ -261,7 +261,7 @@ export function inferMarksFromQuestion(
  * Robust JSON sanitizer that handles unescaped LaTeX math backslashes (e.g. \{, \}, \mathcal, \alpha)
  * and literal unescaped control characters inside JSON strings returned by LLMs.
  */
-function sanitizeJsonWithLatex(str: string): string {
+export function sanitizeJsonWithLatex(str: string): string {
   let result = '';
   let inString = false;
   let i = 0;
@@ -316,6 +316,30 @@ function sanitizeJsonWithLatex(str: string): string {
   return result;
 }
 
+export function parseGeminiJson<T = Record<string, unknown>>(responseText: string): T {
+  let cleaned = (responseText || '').trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```[a-z]*\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+  }
+
+  cleaned = sanitizeJsonWithLatex(cleaned);
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.substring(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        throw new Error('Gemini returned an invalid structured response.');
+      }
+    }
+    throw new Error('Gemini returned an invalid structured response.');
+  }
+}
+
 export function parseTutorResponse(responseText: string, question: string): SolveResponse & {
   abstained?: boolean;
   marks?: 'auto' | 2 | 5 | 6 | 8 | 10;
@@ -323,30 +347,7 @@ export function parseTutorResponse(responseText: string, question: string): Solv
   is_official_marking_scheme?: boolean;
   quick_revision?: { keywords: string[]; points: string[]; mnemonic?: string };
 } {
-  let cleaned = responseText.trim();
-  if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```[a-z]*\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
-  }
-
-  cleaned = sanitizeJsonWithLatex(cleaned);
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    // Extract outermost JSON object if model enclosed in conversational text
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-      try {
-        parsed = JSON.parse(cleaned.substring(firstBrace, lastBrace + 1));
-      } catch {
-        throw new Error('Gemini returned an invalid structured response.');
-      }
-    } else {
-      throw new Error('Gemini returned an invalid structured response.');
-    }
-  }
+  const parsed = parseGeminiJson<unknown>(responseText);
 
   if (!isRecord(parsed) || typeof parsed.intent !== 'string' || !intentValues.has(parsed.intent as TutorIntent)) {
     throw new Error('Gemini returned an invalid intent.');

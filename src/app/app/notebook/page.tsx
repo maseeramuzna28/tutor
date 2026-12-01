@@ -156,40 +156,43 @@ export default function SmartNotebookPage() {
         body: formData,
       });
 
-      if (!res.ok) throw new Error("Failed to parse PDF document.");
       const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to parse PDF document.");
       const data = json.data || json;
 
-      // Format extracted insights as a structured note
+      const citationsList = Array.isArray(data.citations) && data.citations.length > 0
+        ? `\n### PDF Page Citations\n` + data.citations.map((c: any) => `- **Page ${c.page_number}** (${c.subject_code})${c.excerpt ? `: "${c.excerpt}"` : ""}`).join("\n")
+        : "";
+
+      // Format extracted insights as a structured note grounded in the entire PDF
       const pdfNotes = `
 
 ---
 ## 📄 Notes Extracted from: ${file.name}
-**Subject**: ${data.subject || "Academic Paper"} | **Pages**: ${data.totalPages}
+**Subject**: ${data.subject || "Uploaded Document"} | **Total Pages Scanned**: ${data.totalPages}
 
-### Executive Socratic Summary
+### Executive Summary (Grounded in PDF)
 ${data.summary}
 
-### Key Concept Invariant: ${data.concept}
-> **Root Cause Prerequisite Gap**: ${data.root_cause || "None"}
+### Key Concept: ${data.concept}
+> **Prerequisite / Key Concept**: ${data.root_cause || "See document overview"}
+${citationsList}
 
-${data.steps && data.steps.length > 0 ? `### Step-by-Step Proof Outline\n` + data.steps.map((s: any, idx: number) => `**Step ${idx + 1}: ${s.title}**\n${s.explanation}\n${s.equation_or_code ? `\n${s.equation_or_code}\n` : ""}`).join("\n\n") : ""}
+${data.steps && data.steps.length > 0 ? `### Step-by-Step Breakdown\n` + data.steps.map((s: any, idx: number) => `**Step ${idx + 1}: ${s.title}${s.page_reference ? ` (${s.page_reference})` : ""}**\n${s.explanation}\n${s.equation_or_code ? `\n${s.equation_or_code}\n` : ""}`).join("\n\n") : ""}
 
-### Intuitive Analogy
-> ${data.analogy || "Structural stability relies on anchored fundamentals."}
-
-### High-Yield Flashcards
-${data.studyCards?.map((c: any) => `- **Q: ${c.prompt}**\n  *A: ${c.solution}*`).join("\n") || ""}
+${data.analogy ? `### Intuitive Analogy\n> ${data.analogy}\n` : ""}
+### High-Yield Flashcards (From PDF)
+${data.studyCards?.map((c: any) => `- **Q: ${c.prompt}**\n  *A: ${c.solution}${c.page_reference ? ` (${c.page_reference})` : ""}*`).join("\n") || ""}
 `;
 
       const newContent = activePage.content + pdfNotes;
       updateActiveContent(newContent);
-      setUploadStatus("PDF integrated into note!");
-      setTimeout(() => setUploadStatus(""), 3500);
+      setUploadStatus(`Integrated all ${data.totalPages} pages into note!`);
+      setTimeout(() => setUploadStatus(""), 4000);
     } catch (err: any) {
       console.error("PDF upload error:", err);
-      setUploadStatus("Error extracting PDF text.");
-      setTimeout(() => setUploadStatus(""), 4000);
+      setUploadStatus(err?.message || "Error extracting PDF text.");
+      setTimeout(() => setUploadStatus(""), 5000);
     } finally {
       setIsUploadingPdf(false);
       if (fileInputRef.current) fileInputRef.current.value = "";

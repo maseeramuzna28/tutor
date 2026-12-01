@@ -249,6 +249,8 @@ export default function PdfTutorWorkspace() {
   const [uploadedDocData, setUploadedDocData] = useState<any | null>(null);
   const [liveSolutionSpoken, setLiveSolutionSpoken] = useState<string>("");
   const [liveSolutionSteps, setLiveSolutionSteps] = useState<StepItem[]>([]);
+  const [liveCitations, setLiveCitations] = useState<Array<{ document_name: string; page_number: number; subject_code: string; excerpt?: string }>>([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -320,9 +322,12 @@ export default function PdfTutorWorkspace() {
     if (file) {
       setUploadedFile(file);
       setCustomFileName(file.name);
+      setCurrentPage(1);
       setStrokes([]);
       setHasSolution(false);
       setSpokenTranscript("");
+      setLiveCitations([]);
+      setUploadError(null);
 
       if (file.type.startsWith("image/")) {
         const url = URL.createObjectURL(file);
@@ -332,7 +337,7 @@ export default function PdfTutorWorkspace() {
       }
 
       setIsReasoning(true);
-      setReasoningPhase(`Analyzing and extracting concepts from ${file.name}…`);
+      setReasoningPhase(`Reading entire document (${file.name}) page-by-page…`);
 
       try {
         const formData = new FormData();
@@ -341,16 +346,33 @@ export default function PdfTutorWorkspace() {
           method: "POST",
           body: formData,
         });
-        if (res.ok) {
-          const json = await res.json();
-          const docData = json.data || json;
-          setUploadedDocData(docData);
-          if (docData.studyCards?.[0]?.prompt) {
-            setSpokenTranscript(docData.studyCards[0].prompt);
-          }
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || "Failed to read uploaded PDF.");
         }
-      } catch (err) {
+        const docData = json.data || json;
+        setUploadedDocData(docData);
+        setLiveSolutionSpoken(docData.spoken_answer || docData.summary || "");
+        if (Array.isArray(docData.steps)) {
+          setLiveSolutionSteps(
+            docData.steps.map((s: any, idx: number) => ({
+              step_number: s.step || idx + 1,
+              title: s.page_reference ? `${s.title} (${s.page_reference})` : s.title || `Step ${idx + 1}`,
+              explanation: s.explanation || "",
+              latex: s.equation_or_code || "",
+            }))
+          );
+        }
+        if (Array.isArray(docData.citations)) {
+          setLiveCitations(docData.citations);
+        }
+        if (docData.studyCards?.[0]?.prompt) {
+          setSpokenTranscript(docData.studyCards[0].prompt);
+        }
+        setHasSolution(true);
+      } catch (err: any) {
         console.warn("Upload analysis error:", err);
+        setUploadError(err.message || "Could not analyze uploaded document.");
       } finally {
         setIsReasoning(false);
         setReasoningPhase("");
@@ -431,47 +453,70 @@ export default function PdfTutorWorkspace() {
 
   // Trigger Reasoning
   const handleTriggerReasoning = async (queryText?: string) => {
-    const questionToSolve = queryText || spokenTranscript || selectedDoc.pageContent.defaultQuestion;
+    const defaultPrompt = uploadedDocData
+      ? `Answer based strictly on ${uploadedDocData.fileName} (currently viewing Page ${currentPage})`
+      : selectedDoc.pageContent.defaultQuestion;
+    const questionToSolve = queryText || spokenTranscript || defaultPrompt;
     if (!questionToSolve.trim()) return;
 
     setSpokenTranscript(questionToSolve);
     setIsReasoning(true);
     setHasSolution(false);
+    setUploadError(null);
     stopAudio();
 
-    setReasoningPhase("Analyzing hand-sketched circle coordinates on document…");
+    setReasoningPhase("Scanning entire document for relevant pages and concepts…");
 
     try {
       let resultAnswer = "";
       let resultSteps: StepItem[] = [];
+      let resultCitations: Array<{ document_name: string; page_number: number; subject_code: string; excerpt?: string }> = [];
 
-      if (uploadedFile) {
-        setReasoningPhase("Multimodal model solving question on uploaded document…");
-        const formData = new FormData();
-        formData.append("file", uploadedFile);
-        formData.append("question", questionToSolve);
+      if (uploadedFile || uploadedDocData) {
+        setReasoningPhase(`Searching all ${uploadedDocData?.totalPages || ""} pages of ${customFileName || "uploaded PDF"}…`);
+        let res: Response;
 
-        const res = await fetch("/api/pdf/analyze", {
-          method: "POST",
-          body: formData,
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          const docData = json.data || json;
-          resultAnswer = docData.summary || docData.concept || "";
-          if (Array.isArray(docData.steps)) {
-            resultSteps = docData.steps.map((s: any, idx: number) => ({
-              step_number: s.step || idx + 1,
-              title: s.title || `Step ${idx + 1}`,
-              explanation: s.explanation || "",
-              latex: s.equation_or_code || "",
-            }));
-          }
+        if (uploadedDocData && !uploadedDocData.isScanned && Array.isArray(uploadedDocData.pages) && uploadedDocData.pages.length > 0) {
+          res = await fetch("/api/pdf/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fileName: uploadedDocData.fileName || customFileName,
+              totalPages: uploadedDocData.totalPages || uploadedDocData.pages.length,
+              pages: uploadedDocData.pages,
+              question: `${questionToSolve} (Note: user is currently viewing Page ${currentPage}, search the entire PDF for the answer.)`,
+            }),
+          });
+        } else if (uploadedFile) {
+          const formData = new FormData();
+          formData.append("file", uploadedFile);
+          formData.append("question", questionToSolve);
+          res = await fetch("/api/pdf/analyze", {
+            method: "POST",
+            body: formData,
+          });
+        } else {
+          throw new Error("Uploaded document context is unavailable.");
         }
-      }
 
-      if (!resultAnswer) {
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || "Failed to analyze uploaded document.");
+        }
+        const docData = json.data || json;
+        resultAnswer = docData.spoken_answer || docData.summary || docData.concept || "";
+        if (Array.isArray(docData.steps)) {
+          resultSteps = docData.steps.map((s: any, idx: number) => ({
+            step_number: s.step || idx + 1,
+            title: s.page_reference ? `${s.title} (${s.page_reference})` : s.title || `Step ${idx + 1}`,
+            explanation: s.explanation || "",
+            latex: s.equation_or_code || "",
+          }));
+        }
+        if (Array.isArray(docData.citations)) {
+          resultCitations = docData.citations;
+        }
+      } else {
         setReasoningPhase("Retrieving VTU syllabus knowledge base…");
         const res = await fetch("/api/tutor/ask", {
           method: "POST",
@@ -495,19 +540,23 @@ export default function PdfTutorWorkspace() {
       }
 
       const finalSpoken = resultAnswer || selectedDoc.pageContent.solutionSpoken;
-      const finalSteps = resultSteps.length > 0 ? resultSteps : selectedDoc.pageContent.solutionSteps;
+      const finalSteps = resultSteps.length > 0 ? resultSteps : (uploadedDocData ? [] : selectedDoc.pageContent.solutionSteps);
 
       setLiveSolutionSpoken(finalSpoken);
       setLiveSolutionSteps(finalSteps);
+      setLiveCitations(resultCitations);
       setHasSolution(true);
       playSpokenAudio(finalSpoken);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Reasoning error:", err);
-      // graceful fallback to preloaded doc solution
-      setLiveSolutionSpoken(selectedDoc.pageContent.solutionSpoken);
-      setLiveSolutionSteps(selectedDoc.pageContent.solutionSteps);
-      setHasSolution(true);
-      playSpokenAudio(selectedDoc.pageContent.solutionSpoken);
+      if (uploadedDocData || uploadedFile) {
+        setUploadError(err?.message || "Failed to generate answer from uploaded PDF.");
+      } else {
+        setLiveSolutionSpoken(selectedDoc.pageContent.solutionSpoken);
+        setLiveSolutionSteps(selectedDoc.pageContent.solutionSteps);
+        setHasSolution(true);
+        playSpokenAudio(selectedDoc.pageContent.solutionSpoken);
+      }
     } finally {
       setIsReasoning(false);
       setReasoningPhase("");
@@ -559,6 +608,12 @@ export default function PdfTutorWorkspace() {
               if (doc) {
                 setSelectedDoc(doc);
                 setCustomFileName(null);
+                setUploadedFile(null);
+                setUploadedDocData(null);
+                setUploadedImagePreview(null);
+                setLiveCitations([]);
+                setUploadError(null);
+                setCurrentPage(1);
                 setStrokes([]);
                 setHasSolution(false);
                 setSpokenTranscript("");
@@ -581,7 +636,7 @@ export default function PdfTutorWorkspace() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg"
+            accept=".pdf,application/pdf,.png,.jpg,.jpeg,.webp,.txt,.md"
             onChange={handleFileUpload}
             className="hidden"
           />
@@ -604,10 +659,10 @@ export default function PdfTutorWorkspace() {
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
             <span className="px-2 text-[11px] text-stone-800 font-bold">
-              PAGE {currentPage} / {selectedDoc.pageCount}
+              PAGE {currentPage} / {uploadedDocData?.totalPages || selectedDoc.pageCount}
             </span>
             <button
-              onClick={() => setCurrentPage((p) => Math.min(selectedDoc.pageCount, p + 1))}
+              onClick={() => setCurrentPage((p) => Math.min(uploadedDocData?.totalPages || selectedDoc.pageCount, p + 1))}
               className="p-1 hover:bg-stone-100 text-stone-600"
               title="Next Page"
             >
@@ -792,7 +847,7 @@ export default function PdfTutorWorkspace() {
               {/* Document Masthead */}
               <div className="flex items-center justify-between border-b border-stone-200 pb-3 mb-6 font-mono text-[10px] text-stone-400 uppercase tracking-widest">
                 <span>{uploadedDocData?.subject || customFileName || `${selectedDoc.courseCode} LECTURE HANDOUT`}</span>
-                <span>PAGE 0{currentPage}</span>
+                <span>PAGE {String(currentPage).padStart(2, "0")} / {String(uploadedDocData?.totalPages || selectedDoc.pageCount).padStart(2, "0")}</span>
               </div>
 
               {/* Render Uploaded Image directly if present */}
@@ -813,30 +868,35 @@ export default function PdfTutorWorkspace() {
                   )}
                 </div>
               ) : uploadedDocData ? (
-                <div className="space-y-5">
-                  <h3 className="font-serif font-bold text-lg text-stone-950 leading-snug">
-                    {uploadedDocData.concept || customFileName}
-                  </h3>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200 px-3 py-2 font-mono text-[10px] text-stone-600 uppercase">
+                    <span>Showing Extracted Text — Page {currentPage} of {uploadedDocData.totalPages || 1}</span>
+                    <span>Circle any section &amp; ask below</span>
+                  </div>
 
-                  <p className="text-xs sm:text-sm text-stone-700 leading-relaxed font-sans text-justify">
-                    {uploadedDocData.summary || uploadedDocData.extracted_text?.slice(0, 400)}
-                  </p>
-
-                  {uploadedDocData.steps?.[0]?.equation_or_code && (
-                    <div className="relative my-6 p-5 border border-stone-200 bg-stone-50/70 font-mono text-center text-sm">
-                      <div
-                        dangerouslySetInnerHTML={{
-                          __html: `<div class="katex-display font-serif text-stone-950 font-bold">${uploadedDocData.steps[0].equation_or_code}</div>`,
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  {uploadedDocData.analogy && (
-                    <div className="p-2.5 border-l-2 border-red-600 bg-red-50/40 font-mono text-[11px] text-stone-700">
-                      <strong>Analogy:</strong> {uploadedDocData.analogy}
-                    </div>
-                  )}
+                  {(() => {
+                    const pageObj = Array.isArray(uploadedDocData.pages)
+                      ? uploadedDocData.pages.find((p: any) => p.pageNumber === currentPage) || uploadedDocData.pages[currentPage - 1]
+                      : null;
+                    const pageText = pageObj?.text?.trim();
+                    if (pageText) {
+                      return (
+                        <div className="p-4 border border-stone-200 bg-stone-50/40 text-xs sm:text-sm text-stone-800 leading-relaxed font-sans whitespace-pre-wrap max-h-[520px] overflow-y-auto">
+                          {pageText}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="space-y-3">
+                        <h3 className="font-serif font-bold text-lg text-stone-950 leading-snug">
+                          {uploadedDocData.concept || customFileName}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-stone-700 leading-relaxed font-sans text-justify">
+                          {uploadedDocData.summary || "Scanned PDF uploaded — Gemini Multimodal Vision will inspect all pages when answering your question."}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 /* Document Text & Math Body */
@@ -935,8 +995,9 @@ export default function PdfTutorWorkspace() {
                   />
                 )}
 
-                {/* 2. AI SKETCH EXPLANATIONS DRAWN DIRECTLY ON THE PDF */}
+                {/* 2. AI SKETCH EXPLANATIONS DRAWN DIRECTLY ON THE PDF (preset docs only) */}
                 {hasSolution &&
+                  !uploadedDocData &&
                   showAiSketches &&
                   selectedDoc.pageContent.aiSketchesOnPdf.map((aiSketch) => (
                     <g key={aiSketch.id} className="ai-sketch-note">
@@ -1080,25 +1141,37 @@ export default function PdfTutorWorkspace() {
               </div>
 
               {/* Preload Doubt Button */}
-              {!spokenTranscript && (
+              {!spokenTranscript && (uploadedDocData?.studyCards?.[0]?.prompt || !uploadedDocData) && (
                 <button
-                  onClick={() => setSpokenTranscript(selectedDoc.pageContent.defaultQuestion)}
+                  onClick={() =>
+                    setSpokenTranscript(
+                      uploadedDocData?.studyCards?.[0]?.prompt || selectedDoc.pageContent.defaultQuestion
+                    )
+                  }
                   className="w-full text-left p-2 border border-stone-200 bg-white hover:border-red-600 font-mono text-[11px] text-stone-600 transition-colors"
                 >
-                  <span className="text-red-600 font-bold mr-1">Preload Doubt:</span>
-                  &ldquo;{selectedDoc.pageContent.defaultQuestion.slice(0, 75)}…&rdquo;
+                  <span className="text-red-600 font-bold mr-1">
+                    {uploadedDocData ? "Ask from PDF:" : "Preload Doubt:"}
+                  </span>
+                  &ldquo;{(uploadedDocData?.studyCards?.[0]?.prompt || selectedDoc.pageContent.defaultQuestion).slice(0, 75)}…&rdquo;
                 </button>
               )}
 
               {/* Action Button: Solve with Reasoning Engine */}
               <button
                 onClick={() => handleTriggerReasoning()}
-                disabled={isReasoning || (!spokenTranscript.trim() && strokes.length === 0)}
+                disabled={isReasoning || (!spokenTranscript.trim() && strokes.length === 0 && !uploadedDocData)}
                 className="editorial-btn editorial-btn-red w-full py-2.5 text-xs font-mono uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50"
               >
-                <span>SEND TO REASONING ENGINE</span>
+                <span>{uploadedDocData ? "ANSWER STRICTLY FROM PDF" : "SEND TO REASONING ENGINE"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
+
+              {uploadError && (
+                <div className="p-2.5 border border-red-300 bg-red-50 text-[11px] font-mono text-red-700">
+                  {uploadError}
+                </div>
+              )}
             </div>
 
             {/* AI Reasoning State */}
@@ -1180,36 +1253,70 @@ export default function PdfTutorWorkspace() {
                   </p>
                 </div>
 
-                {/* Confirmation of Sketches Rendered On PDF */}
-                <div className="border border-stone-200 bg-stone-50 p-3 space-y-2">
-                  <div className="flex items-center justify-between border-b border-stone-200 pb-1.5">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-stone-900 flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-red-600" />
-                      <span>Sketched Explanations Projected on PDF</span>
-                    </span>
-                    <button
-                      onClick={() => setShowAiSketches(!showAiSketches)}
-                      className="text-[10px] font-mono text-red-600 underline uppercase"
-                    >
-                      {showAiSketches ? "Hide PDF Sketches" : "Show PDF Sketches"}
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5 font-mono text-xs">
-                    {selectedDoc.pageContent.aiSketchesOnPdf.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-2 border border-stone-200 bg-white flex items-start gap-2 text-stone-800"
-                      >
-                        <span className="h-1.5 w-1.5 bg-red-600 rounded-none shrink-0 mt-1" />
-                        <div>
-                          <p className="font-bold text-[11px] text-red-600 uppercase">{item.title}</p>
-                          <p className="text-stone-600 text-[11px] font-sans">{item.body}</p>
-                        </div>
+                {/* Citations or Sketched Explanations Projected on PDF */}
+                {uploadedDocData ? (
+                  liveCitations.length > 0 && (
+                    <div className="border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                      <div className="flex items-center justify-between border-b border-emerald-200 pb-1.5">
+                        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          <span>Verified PDF Evidence ({uploadedDocData.totalPages} Pages Scanned)</span>
+                        </span>
                       </div>
-                    ))}
+
+                      <div className="space-y-1.5 font-mono text-xs">
+                        {liveCitations.map((c, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => c.page_number && setCurrentPage(Math.min(uploadedDocData.totalPages || 1, Math.max(1, c.page_number)))}
+                            className="w-full text-left p-2 border border-emerald-200 bg-white hover:border-emerald-500 flex items-start gap-2 text-stone-800 transition-colors"
+                          >
+                            <span className="h-1.5 w-1.5 bg-emerald-600 rounded-none shrink-0 mt-1" />
+                            <div>
+                              <p className="font-bold text-[11px] text-emerald-700 uppercase">
+                                Page {c.page_number} · {c.subject_code}
+                              </p>
+                              {c.excerpt && (
+                                <p className="text-stone-600 text-[11px] font-sans italic">&ldquo;{c.excerpt}&rdquo;</p>
+                              )}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <div className="border border-stone-200 bg-stone-50 p-3 space-y-2">
+                    <div className="flex items-center justify-between border-b border-stone-200 pb-1.5">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-stone-900 flex items-center gap-1.5">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-red-600" />
+                        <span>Sketched Explanations Projected on PDF</span>
+                      </span>
+                      <button
+                        onClick={() => setShowAiSketches(!showAiSketches)}
+                        className="text-[10px] font-mono text-red-600 underline uppercase"
+                      >
+                        {showAiSketches ? "Hide PDF Sketches" : "Show PDF Sketches"}
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 font-mono text-xs">
+                      {selectedDoc.pageContent.aiSketchesOnPdf.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 border border-stone-200 bg-white flex items-start gap-2 text-stone-800"
+                        >
+                          <span className="h-1.5 w-1.5 bg-red-600 rounded-none shrink-0 mt-1" />
+                          <div>
+                            <p className="font-bold text-[11px] text-red-600 uppercase">{item.title}</p>
+                            <p className="text-stone-600 text-[11px] font-sans">{item.body}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Step-by-Step Formal LaTeX Derivation */}
                 <div>
