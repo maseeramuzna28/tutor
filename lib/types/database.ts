@@ -19,6 +19,9 @@ export interface QuestionStep {
   title: string;
   explanation: string;
   equation_or_code?: string;
+  teaching_speech?: string;
+  check_question?: string;
+  auto_notes?: string;
 }
 
 export interface Question {
@@ -127,14 +130,28 @@ export interface Badge {
   unlocked: boolean;
 }
 
+export type VTUMarksMode = 'auto' | 2 | 5 | 6 | 8 | 10;
+export interface EstimatedMarkItem {
+  section: string;
+  marks: number;
+}
+
+export interface QuickRevision {
+  keywords: string[];
+  points: string[];
+  mnemonic?: string;
+}
+
 export interface SolveRequest {
   question: string;
   style?: 'simpler' | 'analogy' | 'worked_example';
-  marks?: 'auto' | 2 | 5 | 8 | 10;
   conversation?: {
     role: 'user' | 'assistant';
     content: string;
   }[];
+  marks?: VTUMarksMode;
+  estimated_marks_distribution?: EstimatedMarkItem[];
+  is_official_marking_scheme?: boolean;
 }
 
 export type TutorIntent =
@@ -158,15 +175,20 @@ export interface ConversationalSolveResponse extends TutorResponseBase {
 export interface LearningSolveResponse extends TutorResponseBase {
   intent: 'question' | 'learning_request' | 'clarification';
   spoken_answer: string;
+  tutor_intro?: string;
+  tutor_wrapup?: string;
   steps: QuestionStep[];
   concept: string;
   root_cause: string;
   refresher: string;
   subject: string;
   disclaimer?: string;
-  marks?: 'auto' | 2 | 5 | 8 | 10;
-  estimated_marks_distribution?: { section: string; marks: number }[];
+  abstained?: boolean;
+  marks?: VTUMarksMode;
+  estimated_marks_distribution?: EstimatedMarkItem[];
   is_official_marking_scheme?: boolean;
+  quick_revision?: QuickRevision;
+  duration_ms?: number;
 }
 
 export type SolveResponse = ConversationalSolveResponse | LearningSolveResponse;
@@ -182,3 +204,35 @@ export interface FacultyPulseResponse {
   }[];
   min_cluster_applied: number;
 }
+
+export interface SocraticChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface SocraticSessionState {
+  concept: string;
+  step_index: number;
+  total_steps: number;
+  is_complete: boolean;
+  mastered_points: string[];
+  pending_question?: string;
+}
+
+export interface SocraticChatRequest {
+  message: string;
+  conversation?: SocraticChatTurn[];
+  sessionState?: Partial<SocraticSessionState>;
+  style?: 'simpler' | 'analogy' | 'worked_example';
+}
+
+export interface SocraticChatResponse {
+  feedback: string;
+  explanation: string;
+  code_snippet?: string;
+  check_question: string;
+  spoken_text: string;
+  sessionState: SocraticSessionState;
+  quick_replies: string[];
+}
+

@@ -22,6 +22,9 @@ export interface StepItem {
   title: string;
   explanation: string;
   latex?: string;
+  teaching_speech?: string;
+  check_question?: string;
+  auto_notes?: string;
 }
 
 export interface Question {
@@ -29,6 +32,8 @@ export interface Question {
   author_id?: string; // Hidden in public/anonymous feed
   text: string;
   spoken_answer: string;
+  tutor_intro?: string;
+  tutor_wrapup?: string;
   steps: StepItem[];
   subject: string;
   concept: string;
@@ -40,9 +45,14 @@ export interface Question {
   answers_count?: number;
   upvotes_count?: number;
   has_upvoted?: boolean;
-  marks?: "auto" | 2 | 5 | 8 | 10;
+  marks?: "auto" | 2 | 5 | 6 | 8 | 10;
   estimated_marks_distribution?: { section: string; marks: number }[];
   is_official_marking_scheme?: boolean;
+  quick_revision?: {
+    keywords: string[];
+    points: string[];
+    mnemonic?: string;
+  };
 }
 
 export interface Answer {
@@ -163,3 +173,11 @@ export interface ClarificationOutcome {
   helped: number;
   still_stuck: number;
 }
+
+export type {
+  SocraticChatTurn,
+  SocraticSessionState,
+  SocraticChatRequest,
+  SocraticChatResponse,
+} from "./types/database";
+

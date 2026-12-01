@@ -6,26 +6,26 @@ import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
 
 // Import route handlers
-import { POST as handleSolve } from '../app/api/solve/route.ts';
-import { POST as handleDetect } from '../app/api/detect/route.ts';
-import { POST as handleTranscribe } from '../app/api/transcribe/route.ts';
-import { POST as handleSpeak } from '../app/api/speak/route.ts';
+import { POST as handleSolve } from '../src/app/api/solve/route.ts';
+import { POST as handleDetect } from '../src/app/api/detect/route.ts';
+import { POST as handleTranscribe } from '../src/app/api/transcribe/route.ts';
+import { POST as handleSpeak } from '../src/app/api/speak/route.ts';
 import { isAiRateLimited } from '../lib/rateLimit.ts';
-import { POST as handleCreateQuestion } from '../app/api/questions/route.ts';
-import { GET as handleGetMyQuestions } from '../app/api/questions/mine/route.ts';
-import { PATCH as handleUpdateVisibility } from '../app/api/questions/[id]/visibility/route.ts';
-import { PATCH as handleUpdateResolution } from '../app/api/questions/[id]/resolution/route.ts';
-import { GET as handleGetFeed } from '../app/api/feed/route.ts';
-import { POST as handleCreateAnswer } from '../app/api/answers/route.ts';
-import { POST as handleVerifyAnswer } from '../app/api/answers/[id]/verify/route.ts';
-import { POST as handleVote } from '../app/api/votes/route.ts';
-import { POST as handleReport } from '../app/api/report/route.ts';
-import { GET as handleGetProjects, POST as handleCreateProject } from '../app/api/projects/route.ts';
-import { POST as handleProjectRequest } from '../app/api/projects/[id]/request/route.ts';
-import { POST as handleContributionDecide } from '../app/api/contributions/[id]/decide/route.ts';
-import { GET as handleGetLeaderboard } from '../app/api/leaderboard/route.ts';
-import { GET as handleGetMyPoints } from '../app/api/me/points/route.ts';
-import { GET as handleGetPulse } from '../app/api/pulse/route.ts';
+import { POST as handleCreateQuestion } from '../src/app/api/questions/route.ts';
+import { GET as handleGetMyQuestions } from '../src/app/api/questions/mine/route.ts';
+import { PATCH as handleUpdateVisibility } from '../src/app/api/questions/[id]/visibility/route.ts';
+import { PATCH as handleUpdateResolution } from '../src/app/api/questions/[id]/resolution/route.ts';
+import { GET as handleGetFeed } from '../src/app/api/feed/route.ts';
+import { POST as handleCreateAnswer } from '../src/app/api/answers/route.ts';
+import { POST as handleVerifyAnswer } from '../src/app/api/answers/[id]/verify/route.ts';
+import { POST as handleVote } from '../src/app/api/votes/route.ts';
+import { POST as handleReport } from '../src/app/api/report/route.ts';
+import { GET as handleGetProjects, POST as handleCreateProject } from '../src/app/api/projects/route.ts';
+import { POST as handleProjectRequest } from '../src/app/api/projects/[id]/request/route.ts';
+import { POST as handleContributionDecide } from '../src/app/api/contributions/[id]/decide/route.ts';
+import { GET as handleGetLeaderboard } from '../src/app/api/leaderboard/route.ts';
+import { GET as handleGetMyPoints } from '../src/app/api/me/points/route.ts';
+import { GET as handleGetPulse } from '../src/app/api/pulse/route.ts';
 
 const STUDENT_1 = '00000000-0000-0000-0000-000000000001'; // Aarav (Mangaluru)
 const STUDENT_2 = '00000000-0000-0000-0000-000000000002'; // Riya (Pune)

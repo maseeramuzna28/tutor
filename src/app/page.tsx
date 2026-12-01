@@ -1,181 +1,174 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { Mic, Activity, ArrowRight, Users, Shield, ChevronRight } from "lucide-react";
-import { rise } from "cube-motion";
-import { Hub } from "@lucasmarkes/hairline/react";
-import gsap from "gsap";
-import Logo from "@/components/Logo";
+import ConfusionDemo from "@/components/ConfusionDemo/ConfusionDemo";
+import PlatformWall from "@/components/PlatformWall/PlatformWall";
+import TestimonialWall from "@/components/TestimonialWall/TestimonialWall";
+import GridBackground from "@/components/ui/GridBackground";
+import RevealText from "@/components/ui/RevealText";
+import Reveal from "@/components/ui/Reveal";
+import { ArrowRight } from "@/components/Icons";
+import { studentFeatures, facultyFeatures } from "@/data/features";
+
+function Index({ items }: { items: { id: string; title: string; text: string }[] }) {
+  return (
+    <ol className="index">
+      {items.map((f, i) => (
+        <li className="index__row" key={f.id}>
+          <span className="index__num">{String(i + 1).padStart(2, "0")}</span>
+          <h3 className="index__title">{f.title}</h3>
+          <p className="index__text">{f.text}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function SectionHead({
+  number,
+  label,
+  title,
+  text,
+}: {
+  number: string;
+  label: string;
+  title: string;
+  text: string;
+}) {
+  return (
+    <div className="split__head">
+      <p className="eyebrow">
+        {number} / {label}
+      </p>
+      <RevealText as="h2" className="split__title" text={title} />
+      <Reveal as="p" className="split__text" delay={200}>
+        {text}
+      </Reveal>
+    </div>
+  );
+}
 
 export default function Home() {
-  const heroRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    // GSAP entrance timeline
-    if (typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      if (titleRef.current) {
-        gsap.fromTo(
-          titleRef.current,
-          { opacity: 0, y: 14 },
-          { opacity: 1, y: 0, duration: 0.6, ease: "power2.out" }
-        );
-      }
-    }
-
-    // Cube Motion staggered card entrance
-    try {
-      rise(".cube-card", { stagger: 60, delay: 100 });
-    } catch {}
-  }, []);
-
   return (
-    <div className="relative overflow-hidden" ref={heroRef}>
-      {/* Top Hero Section */}
-      <section className="relative mx-auto max-w-7xl px-4 pt-16 pb-20 sm:px-6 lg:pt-24 lg:pb-28">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          {/* Left Column */}
-          <div className="lg:col-span-7 space-y-6">
-            <div className="flex items-center gap-3">
-              <Logo height={38} />
-              <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50/80 px-3.5 py-1 text-xs font-semibold text-indigo-700 shadow-xs">
-                <span className="flex h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
-                <span>Zero-judgment academic doubt resolution</span>
-              </div>
-            </div>
+    <div className="bg-[var(--paper)] text-[var(--ink)]">
+      {/* Editorial Hero with Interactive Canvas Grid */}
+      <section className="hero-editorial has-grid">
+        <GridBackground />
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <h1 className="hero__title-editorial">
+            <span className="line">
+              <span>Learning gets easier</span>
+            </span>
+            <span className="line">
+              <span>when confusion is</span>
+            </span>
+            <span className="line">
+              <span className="hero__accent">visible.</span>
+            </span>
+          </h1>
 
-            <h1
-              ref={titleRef}
-              className="text-4xl sm:text-6xl font-bold tracking-tight text-slate-900 leading-[1.08]"
-            >
-              Ask out loud. <br />
-              <span className="bg-gradient-to-r from-indigo-600 via-indigo-700 to-indigo-800 bg-clip-text text-transparent">
-                Ask without hesitation.
-              </span>{" "}
-              <br />
-              Learn together.
-            </h1>
+          <div className="hero__rule" aria-hidden="true" />
 
-            <p className="text-base sm:text-lg text-slate-600 max-w-xl leading-relaxed">
-              Speak your doubts privately and get step-by-step mathematical reasoning. Instructors receive
-              anonymous real-time confusion telemetry to deliver targeted fixes without identifying students.
-            </p>
-
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Link
-                href="/tutor"
-                className="evil-btn evil-btn-primary px-5 py-2.5 text-xs font-semibold gap-2"
-              >
-                <Mic className="h-4 w-4" />
-                <span>Start Voice Tutor</span>
-                <ArrowRight className="h-3.5 w-3.5 opacity-90" />
-              </Link>
-
-              <Link
-                href="/faculty"
-                className="evil-btn evil-btn-secondary px-5 py-2.5 text-xs font-semibold gap-2"
-              >
-                <Activity className="h-4 w-4 text-amber-600" />
-                <span>Instructor Confusion Map</span>
-              </Link>
-            </div>
-
-            {/* 3-Color Metrics Grid */}
-            <div className="pt-8 grid grid-cols-3 gap-6 border-t border-slate-200">
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-indigo-600">0%</p>
-                <p className="text-xs font-medium text-slate-500 mt-0.5">Identity Exposed</p>
-              </div>
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-amber-600">Real-time</p>
-                <p className="text-xs font-medium text-slate-500 mt-0.5">Confusion Pulse</p>
-              </div>
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-emerald-600">100%</p>
-                <p className="text-xs font-medium text-slate-500 mt-0.5">Verified Solutions</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Column: Architecture Hub Card */}
-          <div className="lg:col-span-5 flex flex-col items-center justify-center">
-            <div className="relative w-full craft-panel p-6 shadow-lg flex flex-col items-center">
-              <div className="flex items-center justify-between w-full border-b border-slate-100 pb-3 mb-2">
-                <span className="text-[11px] font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Shield className="h-3.5 w-3.5 text-indigo-600" />
-                  Anonymous Telemetry Graph
-                </span>
-                <span className="text-[10px] text-slate-500 font-mono">Zero-Knowledge Relay</span>
-              </div>
-
-              {/* Interactive Hairline Hub */}
-              <div className="w-full h-56 flex items-center justify-center overflow-hidden">
-                <Hub className="w-full max-w-[280px] text-indigo-600" />
-              </div>
-
-              <p className="text-[11px] text-center text-slate-500 mt-2">
-                Routing nodes cluster private student questions into real-time confusion patterns.
+          <div className="hero__lower">
+            <div className="hero__copy">
+              <p className="hero__lede">
+                TUTO is a learning platform for college students and faculty. Students ask
+                a question and get a worked answer. Faculty see which concepts the room is
+                struggling with while there is still time to teach them again.
               </p>
+              <div className="hero__actions">
+                <Link className="btn btn--primary" href="/signup">
+                  <span>Create an account</span>
+                  <ArrowRight />
+                </Link>
+                <Link className="btn" href="/app">
+                  <span>Preview the app</span>
+                </Link>
+                <Link className="btn" href="#students">
+                  <span>See the features</span>
+                </Link>
+              </div>
             </div>
+
+            {/* Interactive Confusion Demo Widget */}
+            <ConfusionDemo />
           </div>
         </div>
       </section>
 
-      {/* Feature Pillar Grid with 3-Color Coding */}
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 border-t border-slate-200">
-        <div className="text-center max-w-2xl mx-auto mb-14">
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Core Capabilities</h2>
-          <p className="text-sm text-slate-600 mt-2">
-            Designed to bridge the gap between silent lecture confusion and rapid conceptual mastery.
-          </p>
+      {/* Section 01: For Students */}
+      <section className="py-20 border-t border-[var(--rule)]" id="students">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 split">
+          <SectionHead
+            number="01"
+            label="For students"
+            title="Ask without worrying how it *sounds.*"
+            text="Questions get worked answers, the class feed accepts anonymous posts, and the Confusion Map shows you that the topic you did not follow was not only your problem."
+          />
+          <Reveal>
+            <Index items={studentFeatures} />
+          </Reveal>
         </div>
+      </section>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Card 1: Electric Indigo */}
-          <div className="cube-card craft-panel p-6 hover:shadow-md hover:border-indigo-200 transition-all">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 mb-4">
-              <Mic className="h-5 w-5" />
+      {/* Section 02: For Faculty */}
+      <section
+        className="py-20 bg-[var(--paper-2)] border-t border-[var(--rule)]"
+        id="faculty"
+      >
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 split split--mirrored">
+          <SectionHead
+            number="02"
+            label="For faculty"
+            title="Teach to the gaps while you can *still* *close* *them.*"
+            text="Confusion signals and learning outcomes come to you as they happen, not after the exam. Curriculum changes reach every section from one place."
+          />
+          <Reveal>
+            <Index items={facultyFeatures} />
+          </Reveal>
+        </div>
+      </section>
+
+      {/* Section 03: Mouse-driven 3D Platform Wall */}
+      <PlatformWall />
+
+      {/* Section 04: Planned Features (Dashed Border) */}
+      <section className="py-20 border-t border-[var(--rule)] bg-[var(--paper)]" id="planned">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="planned-box">
+            <div>
+              <p className="eyebrow">04 / Planned</p>
+              <h2 className="planned__title">Live lectures and lecture recaps</h2>
             </div>
-            <h3 className="text-base font-semibold text-slate-900">AI Voice Tutor</h3>
-            <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-              Ask questions out loud in natural language. Review your transcript, receive spoken audio, and follow
-              structured LaTeX mathematical derivations step by step.
+            <p className="planned__text">
+              Scheduled live lectures, with an AI generated recap video for anyone who
+              missed the session. This is planned and not available yet.
             </p>
-            <Link href="/tutor" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 mt-4 hover:text-indigo-700">
-              Open Voice Tutor <ChevronRight className="h-3 w-3" />
-            </Link>
           </div>
+        </div>
+      </section>
 
-          {/* Card 2: Solar Amber */}
-          <div className="cube-card craft-panel p-6 hover:shadow-md hover:border-amber-200 transition-all">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 border border-amber-200 text-amber-600 mb-4">
-              <Activity className="h-5 w-5" />
-            </div>
-            <h3 className="text-base font-semibold text-slate-900">Instructor Confusion Map</h3>
-            <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-              Instructors monitor live concept confusion clusters in real time. Send a single 60-second micro-lesson
-              that automatically routes to all stuck students.
-            </p>
-            <Link href="/faculty" className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 mt-4 hover:text-amber-800">
-              View Confusion Map <ChevronRight className="h-3 w-3" />
-            </Link>
-          </div>
+      {/* Section 05: Testimonial Wall (Auto-hides if fewer than 6 real verified quotes) */}
+      <TestimonialWall />
 
-          {/* Card 3: Fresh Emerald */}
-          <div className="cube-card craft-panel p-6 hover:shadow-md hover:border-emerald-200 transition-all">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 mb-4">
-              <Users className="h-5 w-5" />
-            </div>
-            <h3 className="text-base font-semibold text-slate-900">Inter-College Project Hub</h3>
-            <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-              Connect with engineering peers across institutions. Showcase technical projects, discover collaborators,
-              and earn verified academic contribution badges.
+      {/* Section 06: Closing CTA Band */}
+      <section className="cta-band">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 cta__inner">
+          <RevealText as="h2" className="cta__title" text="Start with one *question.*" />
+          <div className="cta__side">
+            <p>
+              Create an account to ask your first question, or sign in to pick up where
+              you left off.
             </p>
-            <Link href="/projects" className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 mt-4 hover:text-emerald-800">
-              Explore Projects <ChevronRight className="h-3 w-3" />
-            </Link>
+            <div className="cta__actions">
+              <Link className="btn btn--ink" href="/signup">
+                <span>Create an account</span>
+                <ArrowRight />
+              </Link>
+              <Link className="btn btn--light" href="/login">
+                <span>Sign in</span>
+              </Link>
+            </div>
           </div>
         </div>
       </section>

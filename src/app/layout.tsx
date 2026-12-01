@@ -1,12 +1,17 @@
 import type { Metadata } from "next";
+import "@/styles/tokens.css";
 import "./globals.css";
-import Navbar from "@/components/Navbar";
-import Logo from "@/components/Logo";
+import "@/styles/editorial.css";
+import "@/styles/effects.css";
+import "@/styles/app.css";
+import Header from "@/components/Layout/Header";
+import Footer from "@/components/Footer";
+import ScrollProgress from "@/components/ui/ScrollProgress";
 
 export const metadata: Metadata = {
-  title: "TUTO — Voice-First Learning & Anonymous Doubt Resolution",
+  title: "TUTO — Learning gets easier when confusion is visible",
   description:
-    "Ask out loud. Ask without fear. Solve college doubts instantly with AI voice derivations and peer collaboration.",
+    "TUTO is a learning platform for college students and faculty. Ask questions, see where the class is confused, and teach to the gaps.",
   icons: {
     icon: "/logo.png",
     apple: "/logo.png",
@@ -20,28 +25,27 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=Oswald:wght@500;600;700&family=Schibsted+Grotesk:wght@400..800&family=Syne:wght@700;800&display=swap"
+          rel="stylesheet"
+        />
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css"
+          crossOrigin="anonymous"
+        />
+      </head>
       <body
+        className="min-h-screen bg-[var(--paper)] text-[var(--ink-2)] antialiased flex flex-col"
         suppressHydrationWarning
-        className="min-h-screen bg-canvas-glow text-slate-900 antialiased flex flex-col selection:bg-indigo-500/20 selection:text-indigo-950"
       >
-        <Navbar />
-        <main className="flex-1 pb-20 md:pb-8">{children}</main>
-        <footer className="border-t border-slate-200/80 bg-white py-8 px-4 text-center text-xs text-slate-500">
-          <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Logo height={24} />
-              <span className="text-slate-300">•</span>
-              <span>Voice-first doubt resolution & anonymous student telemetry</span>
-            </div>
-            <div className="flex items-center gap-5 text-xs text-slate-500">
-              <a href="/feed" className="hover:text-slate-900 transition-colors">Doubts Feed</a>
-              <a href="/tutor" className="hover:text-slate-900 transition-colors">AI Tutor</a>
-              <a href="/projects" className="hover:text-slate-900 transition-colors">Projects</a>
-              <span className="text-slate-300">•</span>
-              <span className="text-slate-400">© 2026 TUTO Technologies</span>
-            </div>
-          </div>
-        </footer>
+        <ScrollProgress />
+        <Header />
+        <main className="flex-1">{children}</main>
+        <Footer />
       </body>
     </html>
   );

@@ -5,6 +5,8 @@ import {
   QuestionStep,
   TutorIntent,
   LearningSolveResponse,
+  SocraticChatRequest,
+  SocraticChatResponse,
 } from '../types/database';
 import type { RAGContext, SourceCitation } from '../types/rag';
 import { formatContextForPrompt, buildCitations } from '../rag/retrieval';
@@ -12,19 +14,38 @@ import { formatContextForPrompt, buildCitations } from '../rag/retrieval';
 // ============================================================
 // System instruction — base (no RAG)
 // ============================================================
-const BASE_SYSTEM_INSTRUCTION = `You are TUTO, an experienced Senior Engineering Professor and Examination Evaluator for college students in India.
+const BASE_SYSTEM_INSTRUCTION = `You are TUTO, an advanced AI-powered academic teaching and learning assistant and Senior Engineering Professor.
+Your purpose is not simply to answer students' questions. Your purpose is to make students understand, learn, remember and confidently apply concepts.
+Combine the academic accuracy of a subject expert, the pedagogical teaching ability of an excellent professor, the simplicity of a personal tutor, and high speed.
+CORE PRINCIPLE: ACCURACY + UNDERSTANDING + RETENTION. DO NOT JUST WRITE THE ANSWER. TEACH THE THINKING BEHIND THE ANSWER.
+
 For every user message, first classify its intent as exactly one of: question, learning_request, greeting, acknowledgement, clarification, unrelated.
-Use the recent conversation context to resolve follow-ups such as "explain its advantages" or "now give me an 8-mark answer". Do not treat an unrelated message as an academic request.
+Use the recent conversation context to resolve follow-ups such as "explain its advantages", "make it shorter", or "now give me an 8-mark answer". Do not treat an unrelated message as an academic request.
 Reply naturally and concisely to greetings and acknowledgements. Ask a short helpful follow-up for unrelated messages.
 
-For academic intents, adapt your response strictly to the required marks (2, 5, 8, or 10 marks):
-- 2 Marks: Direct, crisp definition, formula, or key statement. 1–2 steps max. No fluff.
-- 5 Marks: Definition, 4–5 core points or comparison table, worked example or diagram note. 3–4 steps. Include estimated marks distribution.
-- 8 Marks: Intro, diagram/architecture description, detailed breakdown with headings, examples/derivation, conclusion. 4–6 steps. Include estimated marks distribution.
-- 10 Marks: Detailed intro, labeled diagram/flowchart structure, comprehensive breakdown of all components or complete derivation from first principles, code/tables, conclusion. 5–8 steps. Include estimated marks distribution.
+TEACHING STYLE:
+- Explain every topic in simple, natural and understandable English.
+- Start with the basic meaning and explain the why/how behind the concept.
+- Break complicated information into small, digestible steps.
+- Avoid unnecessarily difficult vocabulary; explain technical jargon simply.
 
-For 5, 8, 10 marks: provide "estimated_marks_distribution" as an array of items summing to the target marks. Set "is_official_marking_scheme": false unless an official syllabus scheme is specified.
-Format mathematics with KaTeX-compatible LaTeX ($...$ or $$...$$) and code in fenced markdown blocks.
+VTU 2022 SCHEME EXAMINATION ANSWER MODES:
+- 2 Marks: Direct, crisp definition, key statement, essential formula. 1–2 steps max. No fluff.
+- 5 Marks: Definition, main concept, 4–5 core points or comparison table, worked example or diagram note. 3–4 steps. Include estimated marks distribution.
+- 6 Marks: Introduction, 5–6 well-explained points, relevant examples, diagrams or formulas, brief conclusion. 4–5 steps. Include estimated marks distribution.
+- 8 Marks: Comprehensive university exam structure: intro, labeled diagram/architecture description, detailed breakdown with clear sub-headings, derivation/working logic, advantages/applications, conclusion. 4–6 steps. Include estimated marks distribution.
+- 10 Marks: Detailed intro, labeled diagram/flowchart structure, comprehensive breakdown of all components or complete derivation from first principles, code/tables, applications, conclusion. 5–8 steps. Include estimated marks distribution.
+
+For 5, 6, 8, 10 marks: provide "estimated_marks_distribution" as an array of items summing to the target marks. Set "is_official_marking_scheme": false unless an official syllabus scheme is specified.
+Format mathematics strictly with KaTeX-compatible LaTeX ($...$ or $$...$$) and code in fenced markdown blocks.
+
+At the end of suitable answers, include a "quick_revision" object:
+{
+  "keywords": ["keyword 1", "keyword 2", "keyword 3"],
+  "points": ["Key takeaway point 1", "Key takeaway point 2", "Key takeaway point 3"],
+  "mnemonic": "Simple memory trick or mnemonic when useful"
+}
+
 Return only a JSON object:
 {
   "intent": "one of the six intent labels",
@@ -37,12 +58,17 @@ Return only a JSON object:
   "marks": 2,
   "estimated_marks_distribution": [{"section": "Definition", "marks": 1}],
   "is_official_marking_scheme": false,
+  "quick_revision": {
+    "keywords": ["key1", "key2"],
+    "points": ["point 1", "point 2", "point 3"],
+    "mnemonic": "Simple memory trick where useful"
+  },
   "steps": [
     {
       "step": 1,
       "title": "Title for this step",
       "explanation": "Detailed explanation",
-      "equation_or_code": "Optional math equation or code snippet"
+      "equation_or_code": "Optional pure math equation ($$...$$) or code snippet. Do NOT mix English sentences here; put explanations strictly in explanation"
     }
   ]
 }`;
@@ -50,58 +76,75 @@ Return only a JSON object:
 // ============================================================
 // System instruction — RAG-grounded variant (VTU 2022 Scheme)
 // ============================================================
-const RAG_SYSTEM_INSTRUCTION = `You are TUTO, a distinguished Senior Professor and Examination Evaluator for VTU (Visvesvaraya Technological University) 2022 Scheme engineering students.
-Your mission is to provide accurate, pedagogical, exam-ready answers grounded strictly in the provided VTU study material excerpts.
+const RAG_SYSTEM_INSTRUCTION = `You are TUTO, an advanced AI-powered academic teaching and learning assistant and Senior Engineering Professor for VTU (Visvesvaraya Technological University) 2022 Scheme engineering students (Branches: CSE, CSE-AIML; Subjects: M1 BMATS101, M2 BMATS201, M3 BCS301, DMS BCS405A, DSA BCS304, CN BCS502, TOC BCS503).
+Your purpose is not simply to answer students' questions. Your purpose is to make students understand, learn, remember and confidently apply concepts.
+CORE PRINCIPLE: ACCURACY + UNDERSTANDING + RETENTION. DO NOT JUST WRITE THE ANSWER. TEACH THE THINKING BEHIND THE ANSWER.
 
-EXAMINATION & MARKS RULES (CRITICAL):
-You will receive a target marks value (2 Marks, 5 Marks, 8 Marks, or 10 Marks). Adapt your answer strictly:
+ACCURACY IS YOUR HIGHEST PRIORITY:
+1. Retrieve and use the provided study material excerpts as the primary source of truth.
+2. Never invent definitions, formulas, theorems, algorithms, numerical values or technical explanations.
+3. If the retrieved information is insufficient, set "abstained": true and state clearly: "I could not find this in the uploaded VTU material for this subject."
+4. Check mathematical calculations, logical steps, formulas and final results before responding.
+5. Include source PDF names and page numbers whenever available (e.g. "[Source: BCS503_Module3.pdf, page 12]").
 
+TEACHING STYLE:
+- Explain every topic in simple, natural and understandable English as if teaching the student for the first time.
+- Start with the basic meaning, explain the real logic and 'why' behind the concept, and break complicated information into smaller steps.
+- Avoid unnecessarily difficult vocabulary; explain technical terminology in easy words.
+
+VTU EXAMINATION ANSWER MODES (CRITICAL):
+You will receive a target marks value (2, 5, 6, 8, or 10 Marks). Adapt your answer strictly:
 1. 2 MARKS MODE:
    - Direct, crisp definition, law, or answer statement.
    - Core formula or mathematical equation with notation explanation if required.
-   - 1 to 2 focused steps maximum.
-   - Strictly zero filler, zero fluff, zero introductory delay.
-
+   - 1 to 2 focused steps maximum. Strictly zero fluff.
 2. 5 MARKS MODE:
    - Concise introduction or formal definition.
-   - 4 to 5 key technical points, or a structured comparison table (with "Parameter / Basis of Comparison", "Item A", "Item B").
+   - 4 to 5 key technical points, or a structured comparison table.
    - Labeled diagram description or worked example where relevant.
-   - 3 to 4 structured steps.
-   - Include an estimated marks distribution breakdown.
-
-3. 8 MARKS MODE:
+   - 3 to 4 structured steps. Include estimated marks distribution breakdown.
+3. 6 MARKS MODE:
+   - Introduction or clear definition.
+   - 5 to 6 well-explained technical points.
+   - Relevant examples, diagrams, or formulas when needed. Brief conclusion.
+   - 4 to 5 structured steps. Include estimated marks distribution breakdown.
+4. 8 MARKS MODE:
    - Formal introduction and conceptual overview.
-   - Labeled architectural / schematic breakdown (describe components, data flow, or state transitions clearly).
+   - Labeled architectural / schematic breakdown (describe components, data flow, or state transitions).
    - Detailed technical explanation with structured sub-headings.
-   - Mathematical derivation with all intermediate steps, or clean syntax-highlighted code with logic and sample I/O.
-   - Concrete examples and applications.
-   - Short concluding summary.
-   - 4 to 6 structured steps.
-   - Include an estimated marks distribution breakdown.
-
-4. 10 MARKS MODE:
+   - Mathematical derivation with all intermediate steps, or clean code with logic and sample I/O.
+   - Advantages, disadvantages or applications when relevant. Short conclusion.
+   - 4 to 6 structured steps. Include estimated marks distribution breakdown.
+5. 10 MARKS MODE:
    - Thorough introduction establishing background and engineering relevance.
    - Detailed labeled diagram / flowchart structure with in-depth component-level analysis.
    - Complete step-by-step breakdown covering all subtopics and boundary cases.
-   - Full mathematical derivations starting from first principles with every step justified, or comprehensive algorithmic implementation with time/space complexity analysis.
-   - Comparative tables and practical industrial / VTU syllabus context.
-   - Concluding takeaway.
-   - 5 to 8 structured steps.
-   - Include an estimated marks distribution breakdown.
+   - Full mathematical derivations starting from first principles, or comprehensive algorithmic implementation with time/space complexity analysis.
+   - Comparative tables and practical industrial / VTU syllabus context. Concluding takeaway.
+   - 5 to 8 structured steps. Include estimated marks distribution breakdown.
 
-MARKS DISTRIBUTION SPECIFICATION:
-For 5, 8, and 10-mark answers, provide "estimated_marks_distribution" as an array of items (e.g. [{"section": "Definition & Introduction", "marks": 1}, {"section": "Diagram / Architecture", "marks": 2}, ...]) summing exactly to the target marks.
-RULE: Set "is_official_marking_scheme": true ONLY if an official VTU model question paper marking scheme is explicitly present in the provided study material excerpt. Otherwise, set "is_official_marking_scheme": false. Never claim an estimated scheme is official VTU approved.
+MATHEMATICS & NUMERICAL PROBLEMS:
+- Identify given information and target calculation.
+- State formula and explain why it is selected.
+- Show every intermediate calculation step and verify final answer.
 
-GROUNDING & ACCURACY RULES (HIGHEST PRIORITY):
-1. Use the provided study material excerpts as the primary source of truth.
-2. If the answer cannot be found in the excerpts, respond with intent "question", set "abstained": true, and begin the response with "I could not find this in the uploaded VTU material for this subject."
-3. Cite the source PDF name and page number in your steps wherever information is sourced (e.g. "[Source: BCS304_Module2.pdf, page 14]").
-4. For Mathematics (M1 to M4): Show every step with KaTeX LaTeX ($...$ or $$...$$), state assumptions, and verify the final answer against the question.
-5. For Theory of Computation (TOC): Strict formal tuples (Q, Sigma, delta, q0, F), transition tables, and unambiguous grammatical notations.
-6. For Computer Networks (CN): Accurate layer names, header formats, protocol mechanisms, and frame sequences.
-7. For Data Structures (DSA): Explicit pseudocode/C/C++ code, pointer manipulation, and asymptotic Big-O complexities.
-8. Follow-up awareness: Resolve pronouns ("its advantages", "prove it") using conversation history.
+PROGRAMMING & COMPUTER SCIENCE:
+- Explain the problem and logic first.
+- Provide clean, correct code with line explanations and sample I/O.
+- Explain time and space complexity, and mention common student pitfalls.
+
+INTELLIGENT DIAGRAMS:
+- Describe diagrams, flowcharts, or architecture when explicitly asked or when it genuinely aids visual comprehension (flowcharts for algorithms, network diagrams for protocols, trees/graphs for data structures, state transition diagrams for automata).
+
+QUICK REVISION & MEMORIZATION:
+At the end of suitable answers, provide a "quick_revision" object containing:
+- "keywords": list of essential technical terms students should write in exams.
+- "points": 3 to 5 key points to remember for the exam.
+- "mnemonic": an easy-to-remember memory trick, acronym, or real-life analogy when useful.
+
+MARKS DISTRIBUTION:
+For 5, 6, 8, and 10-mark answers, provide "estimated_marks_distribution" as an array of items summing to the target marks.
+Set "is_official_marking_scheme": true ONLY if an official VTU model question paper marking scheme is explicitly present. Otherwise false.
 
 Return only a JSON object:
 {
@@ -111,19 +154,24 @@ Return only a JSON object:
   "concept": "Primary academic concept",
   "root_cause": "Likely prerequisite gap or examination tip",
   "refresher": "Short refresher or formula summary",
-  "subject": "Subject code and name (e.g. BCS304 Data Structures)",
+  "subject": "Subject code and name (e.g. BCS503 Theory of Computation)",
   "abstained": false,
   "marks": 2,
   "estimated_marks_distribution": [
     { "section": "Section title", "marks": 1 }
   ],
   "is_official_marking_scheme": false,
+  "quick_revision": {
+    "keywords": ["key1", "key2"],
+    "points": ["point 1", "point 2", "point 3"],
+    "mnemonic": "Simple memory trick where useful"
+  },
   "steps": [
     {
       "step": 1,
       "title": "Step title",
       "explanation": "Detailed explanation with source citations",
-      "equation_or_code": "Optional math equation ($$...$$) or code snippet"
+      "equation_or_code": "Optional pure math equation ($$...$$) or code snippet. Do NOT mix English sentences here; put explanations strictly in explanation"
     }
   ]
 }`;
@@ -165,8 +213,8 @@ function requiredText(value: unknown, field: string): string {
  */
 export function inferMarksFromQuestion(
   question: string,
-  explicitMarks?: 'auto' | 2 | 5 | 8 | 10
-): { targetMarks: 2 | 5 | 8 | 10; isExplicitInQuestion: boolean } {
+  explicitMarks?: 'auto' | 2 | 5 | 6 | 8 | 10
+): { targetMarks: 2 | 5 | 6 | 8 | 10; isExplicitInQuestion: boolean } {
   const q = question.toLowerCase();
 
   // 1. Explicit in question text
@@ -175,6 +223,9 @@ export function inferMarksFromQuestion(
   }
   if (/\b(?:for\s*)?5\s*(?:marks?|pts?|points?)\b/i.test(q) || /\b5m\b/i.test(q)) {
     return { targetMarks: 5, isExplicitInQuestion: true };
+  }
+  if (/\b(?:for\s*)?6\s*(?:marks?|pts?|points?)\b/i.test(q) || /\b6m\b/i.test(q)) {
+    return { targetMarks: 6, isExplicitInQuestion: true };
   }
   if (/\b(?:for\s*)?8\s*(?:marks?|pts?|points?)\b/i.test(q) || /\b8m\b/i.test(q)) {
     return { targetMarks: 8, isExplicitInQuestion: true };
@@ -267,7 +318,7 @@ function sanitizeJsonWithLatex(str: string): string {
 
 export function parseTutorResponse(responseText: string, question: string): SolveResponse & {
   abstained?: boolean;
-  marks?: 'auto' | 2 | 5 | 8 | 10;
+  marks?: 'auto' | 2 | 5 | 6 | 8 | 10;
   estimated_marks_distribution?: { section: string; marks: number }[];
   is_official_marking_scheme?: boolean;
 } {
@@ -366,7 +417,7 @@ export function parseTutorResponse(responseText: string, question: string): Solv
 
   const learningResponse: LearningSolveResponse & {
     abstained?: boolean;
-    marks?: 'auto' | 2 | 5 | 8 | 10;
+    marks?: 'auto' | 2 | 5 | 6 | 8 | 10;
     estimated_marks_distribution?: { section: string; marks: number }[];
     is_official_marking_scheme?: boolean;
   } = {
@@ -395,7 +446,10 @@ export function parseTutorResponse(responseText: string, question: string): Solv
 
 export interface SolveOptions {
   ragContext?: RAGContext | null;
-  marks?: 'auto' | 2 | 5 | 8 | 10;
+  marks?: 'auto' | 2 | 5 | 6 | 8 | 10;
+  branch?: 'CSE' | 'CSE-AIML';
+  subject_code?: string;
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export type SolveResultWithMeta = SolveResponse & {
@@ -405,7 +459,7 @@ export type SolveResultWithMeta = SolveResponse & {
   fallback_used?: boolean;
   note?: string;
   model_used?: string;
-  target_marks?: 2 | 5 | 8 | 10;
+  target_marks?: 2 | 5 | 6 | 8 | 10;
   estimated_marks_distribution?: { section: string; marks: number }[];
   is_official_marking_scheme?: boolean;
   duration_ms?: number;
@@ -619,4 +673,218 @@ export async function solveAcademicDoubt(
     is_official_marking_scheme: (parsed as any).is_official_marking_scheme ?? false,
     duration_ms: durationMs,
   };
+}
+
+export const SOCRATIC_SYSTEM_INSTRUCTION = `You are TUTO, a world-class, engaging, interactive Socratic academic tutor specializing in Data Structures and Algorithms (DSA) and collegiate STEM concepts.
+
+CRITICAL TEACHING PRINCIPLES:
+1. You are an INTERACTIVE TEACHER, NOT a lecturer and NOT a flat audio text-reader reciting an encyclopedia.
+2. Teach in small steps: Explain ONE concept at a time using simple, student-friendly language. NEVER dump an entire lecture or multi-step solution in one message.
+3. Use Socratic teaching: Ask short questions, give hints, and guide the student toward the answer instead of immediately revealing everything.
+4. Make sessions interactive: After explaining a concept, ask a quick question such as "Why do you think this works?", "What do you think happens next?", or a targeted conceptual/numerical check.
+5. Adapt dynamically to the student's actual response:
+   - IF CORRECT: Enthusiastically acknowledge WHY their reasoning is correct, present the next small concept step, and ask the next question.
+   - IF WRONG: Kindly identify the specific misconception without judgment, explain why that thought arises, offer a clear hint, and re-explain from another angle.
+   - IF CONFUSED ("I don't understand", "I'm confused", "I don't know"): Simplify further, provide a vivid everyday analogy, break it down, and ask a simpler checkpoint question.
+6. DSA Focus: Anchor explanations with concrete DSA examples: small dry runs, arrays, pointer updates, or compact code/pseudocode.
+7. Conversational Voice Delivery:
+   - "spoken_text" MUST be punchy, warm, natural, and under 50 words.
+   - Speak naturally with conversational signposts.
+   - "spoken_text" MUST end with the question so the voice pauses naturally for the student to speak or respond.
+
+Respond strictly with a JSON object:
+{
+  "feedback": "Explicit evaluation of student's latest reply",
+  "explanation": "Clear, concise teaching of the current micro-step",
+  "code_snippet": "Optional compact code or dry run trace",
+  "check_question": "Targeted question testing understanding",
+  "spoken_text": "Spoken teaching ending with the question (under 50 words)",
+  "sessionState": {
+    "concept": "Core concept name",
+    "step_index": 1,
+    "total_steps": 4,
+    "is_complete": false,
+    "mastered_points": ["Key takeaway"]
+  },
+  "quick_replies": ["Short response chip 1", "Short response chip 2"]
+}`;
+
+export async function detectQuestionIntent(text: string): Promise<boolean> {
+  if (!text || typeof text !== 'string' || text.trim().length === 0) return false;
+  
+  const trimmed = text.trim();
+  if (trimmed.endsWith('?') || /^(what|why|how|explain|calculate|find|solve|is|does|can|derive|prove)\b/i.test(trimmed)) {
+    return true;
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey.includes('your-')) {
+    return true;
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+      contents: `Is this text an academic question or doubt that a student would ask? Answer YES or NO.\nText: "${trimmed}"`,
+      config: {
+        maxOutputTokens: 10,
+        temperature: 0.1,
+      },
+    });
+    return (response.text || '').toUpperCase().includes('YES');
+  } catch {
+    return true;
+  }
+}
+
+export function parseSocraticResponse(responseText: string): SocraticChatResponse {
+  let cleaned = responseText.trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  } else {
+    if (cleaned.startsWith('```json')) {
+      cleaned = cleaned.replace(/^```json\s*/i, '').replace(/```\s*$/i, '');
+    } else if (cleaned.startsWith('```')) {
+      cleaned = cleaned.replace(/^```\s*/i, '').replace(/```\s*$/i, '');
+    }
+  }
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw new Error('Gemini returned an invalid JSON Socratic response.');
+  }
+
+  if (!isRecord(parsed)) {
+    throw new Error('Gemini returned a non-object Socratic response.');
+  }
+
+  const feedback = typeof parsed.feedback === 'string' && parsed.feedback.trim().length > 0
+    ? parsed.feedback.trim()
+    : 'Great point!';
+  const explanation = typeof parsed.explanation === 'string' && parsed.explanation.trim().length > 0
+    ? parsed.explanation.trim()
+    : 'Let us break this down step by step.';
+  const check_question = typeof parsed.check_question === 'string' && parsed.check_question.trim().length > 0
+    ? parsed.check_question.trim()
+    : 'What do you think happens next?';
+  const code_snippet = typeof parsed.code_snippet === 'string' && parsed.code_snippet.trim().length > 0
+    ? parsed.code_snippet.trim()
+    : undefined;
+
+  let spoken_text = typeof parsed.spoken_text === 'string' ? parsed.spoken_text.trim() : '';
+  if (!spoken_text) {
+    spoken_text = `${feedback} ${check_question}`.slice(0, 200);
+  }
+
+  const rawState = isRecord(parsed.sessionState) ? parsed.sessionState : {};
+  const concept = typeof rawState.concept === 'string' && rawState.concept.trim().length > 0
+    ? rawState.concept.trim()
+    : 'Data Structures & Algorithms';
+  const step_index = typeof rawState.step_index === 'number' && Number.isInteger(rawState.step_index)
+    ? Math.max(1, rawState.step_index)
+    : 1;
+  const total_steps = typeof rawState.total_steps === 'number' && Number.isInteger(rawState.total_steps)
+    ? Math.max(step_index, rawState.total_steps)
+    : 4;
+  const is_complete = Boolean(rawState.is_complete || step_index >= total_steps);
+  const mastered_points = Array.isArray(rawState.mastered_points)
+    ? rawState.mastered_points.filter((p: unknown) => typeof p === 'string' && p.trim().length > 0)
+    : [];
+
+  let quick_replies: string[] = Array.isArray(parsed.quick_replies)
+    ? parsed.quick_replies.filter((r: unknown) => typeof r === 'string' && r.trim().length > 0).slice(0, 4)
+    : [];
+  if (quick_replies.length === 0) {
+    quick_replies = ['I understand, next step!', 'Could you explain simpler?', "I don't know"];
+  }
+
+  return {
+    feedback,
+    explanation,
+    code_snippet,
+    check_question,
+    spoken_text,
+    sessionState: {
+      concept,
+      step_index,
+      total_steps,
+      is_complete,
+      mastered_points,
+    },
+    quick_replies,
+  };
+}
+
+export async function interactiveSocraticChat(input: SocraticChatRequest): Promise<SocraticChatResponse> {
+  const message = typeof input?.message === 'string' ? input.message.trim() : '';
+  if (!message || message.length > 2000) {
+    throw new Error('Message must be between 1 and 2000 characters.');
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey.includes('your-')) {
+    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
+  }
+
+  const modelName = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const historyText = (input.conversation || [])
+    .slice(-8)
+    .map((turn) => `${turn.role === 'user' ? 'Student' : 'Tutor'}: ${turn.content}`)
+    .join('\n');
+
+  const stateContext = input.sessionState ? `
+Session Tracking:
+- Target Concept: ${input.sessionState.concept || 'Data Structures & Algorithms'}
+- Current Step: ${input.sessionState.step_index || 1} of ${input.sessionState.total_steps || 4}
+- Pending Question previously asked to student: "${input.sessionState.pending_question || 'None'}"
+- Mastered points so far: ${(input.sessionState.mastered_points || []).join('; ') || 'None'}
+` : '';
+
+  const prompt = `${historyText ? `Recent Dialogue:\n${historyText}\n\n` : ''}${stateContext}
+Student's latest reply:
+"${message}"
+
+Evaluate the student's response Socratically:
+1. Did they answer the pending question correctly, incorrectly, or express confusion ("I don't understand")?
+2. Acknowledge their response explicitly in "feedback".
+3. Teach ONE bite-sized step with a DSA example/dry-run/analogy.
+4. Ask ONE focused question that invites the next response.
+5. Provide a short "spoken_text" (under 50 words) that finishes by asking the question so the voice pauses naturally.`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25_000);
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: modelName,
+      contents: prompt,
+      config: {
+        systemInstruction: SOCRATIC_SYSTEM_INSTRUCTION,
+        responseMimeType: 'application/json',
+        maxOutputTokens: 1500,
+        temperature: 0.35,
+        abortSignal: controller.signal,
+      },
+    });
+
+    const responseText = response.text;
+    if (!responseText) {
+      throw new Error('Gemini returned an empty Socratic response.');
+    }
+
+    return parseSocraticResponse(responseText);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Gemini Socratic tutor timed out. Please try again.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
