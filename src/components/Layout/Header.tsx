@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, Close, ArrowRight } from "../Icons";
+import { useRole } from "@/context/RoleContext";
 
 const links = [
   { to: "/tutor", label: "AI Tutor" },
@@ -17,6 +18,7 @@ const links = [
 export default function Header() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
+  const { authenticated, role, user, logout } = useRole();
 
   useEffect(() => {
     setOpen(false);
@@ -56,13 +58,35 @@ export default function Header() {
             ))}
           </ul>
           <div className="site-nav__actions">
-            <Link className="site-nav__link" href="/login">
-              Sign in
-            </Link>
-            <Link className="btn btn--primary btn--sm" href="/signup">
-              <span>Get started</span>
-              <ArrowRight size={16} />
-            </Link>
+            {authenticated ? (
+              <>
+                <button
+                  type="button"
+                  className="site-nav__link"
+                  style={{ background: "transparent", border: 0, cursor: "pointer" }}
+                  onClick={() => logout()}
+                >
+                  Sign out
+                </button>
+                <Link
+                  className="btn btn--primary btn--sm"
+                  href={role === "faculty" ? "/app/faculty" : "/app/dashboard"}
+                >
+                  <span>{user?.display_name ? `${user.display_name.split(" ")[0]}'s Workspace` : "Workspace"}</span>
+                  <ArrowRight size={16} />
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link className="site-nav__link" href="/login">
+                  Sign in
+                </Link>
+                <Link className="btn btn--primary btn--sm" href="/signup">
+                  <span>Get started</span>
+                  <ArrowRight size={16} />
+                </Link>
+              </>
+            )}
           </div>
         </nav>
 

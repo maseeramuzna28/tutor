@@ -16,11 +16,17 @@
   --on-night-muted: #a89f9b;
   --red-on-night: #ff5c6c;
 
-  --font-display: "Oswald", "Syne", "Barlow Condensed", "Helvetica Neue", sans-serif;
-  --font-heading: "Oswald", "Syne", sans-serif;
-  --font-editorial: "Newsreader", "Iowan Old Style", Georgia, serif;
-  --font-body: "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-display: var(--font-display-loaded), var(--font-syne-loaded), "Oswald", "Syne", "Helvetica Neue", sans-serif;
+  --font-heading: var(--font-display-loaded), var(--font-syne-loaded), "Oswald", "Syne", sans-serif;
+  --font-editorial: var(--font-editorial-loaded), "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-body: var(--font-body-loaded), "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-mono-loaded), "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* Unify legacy component font variable aliases so every element uses one consistent system */
+  --font-fraunces: var(--font-display);
+  --font-outfit: var(--font-body);
+  --font-lora: var(--font-editorial);
+  --font-mono-code: var(--font-mono);
 
   --step--1: clamp(0.8rem, 0.76rem + 0.15vw, 0.9rem);
   --step-0: clamp(1rem, 0.97rem + 0.15vw, 1.08rem);

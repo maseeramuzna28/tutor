@@ -5,10 +5,19 @@ export type UserRole = 'student' | 'faculty';
 export interface UserProfile {
   id: string;
   display_name: string;
+  username?: string | null;
+  usn?: string | null;
+  bio?: string;
+  branch?: string;
+  semester?: number;
+  avatar_url?: string | null;
+  anonymous_alias?: string | null;
+  streak?: number;
   role: UserRole;
   college: string;
   points: number;
   created_at: string;
+  updated_at?: string;
 }
 
 export type QuestionVisibility = 'private' | 'anonymous';

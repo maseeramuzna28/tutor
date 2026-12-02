@@ -8,19 +8,25 @@ const hottest = <T extends { heat: number }>(list: T[]) =>
   [...list].sort((a, b) => b.heat - a.heat);
 
 export const auth = {
-  // POST /auth/login   body: { email, password }
-  login: (body: any) =>
+  // POST /auth/login   body: { email, password, portalRole }
+  login: (body: { email: string; password: string; portalRole?: "student" | "faculty" }) =>
     http("/auth/login", {
       method: "POST",
       body,
-      mock: () => ({ connected: false }),
     }),
-  // POST /auth/signup  body: { name, email, password, role, college }
+  // POST /auth/signup  body: { name, email, password, role, college, branch?, semester?, usn? }
   signup: (body: any) =>
     http("/auth/signup", {
       method: "POST",
       body,
-      mock: () => ({ connected: false }),
+    }),
+  // GET /auth/me
+  me: () =>
+    http<{ authenticated: boolean; user: any | null }>("/auth/me"),
+  // POST /auth/logout
+  logout: () =>
+    http<{ authenticated: boolean }>("/auth/logout", {
+      method: "POST",
     }),
 };
 
@@ -55,138 +61,95 @@ export const dashboard = {
 };
 
 export const tutor = {
-  // POST /tutor/ask  body: { question, marks?, subject_code?, branch?, history? }
-  ask: (body: { question: string; marks?: any; subject_code?: string; branch?: string; history?: any[] }) =>
-    http<{
-      id: string;
-      question: string;
-      isDemo: boolean;
-      steps: Array<{ title: string; body: string; latex?: string }>;
-      citations?: any[];
-      estimated_marks_distribution?: any[];
-      is_official_marking_scheme?: boolean;
-      quick_revision?: { keywords?: string[]; points?: string[]; mnemonic?: string };
-      marks?: any;
-      concept?: string;
-      root_cause?: string;
-      subject?: string;
-      flowchart?: any;
-      model?: string;
-    }>(
-      "/tutor/ask",
-      {
-        method: "POST",
-        body,
-        mock: ({ question }: { question: string }) => {
-          const answer = {
-            id: nid("a"),
-            question,
-            isDemo: true,
-            steps: [
-              {
-                title: "Restate the problem",
-                body: `You asked: "${question}". Say it in your own words and note what the question is really asking.`,
-              },
-              {
-                title: "List what you know",
-                body: "Write down the facts, definitions and constraints that apply. Missing pieces show you what to look up next.",
-              },
-              {
-                title: "Choose an approach",
-                body: "Pick the simplest method that fits what you know. Try a small example before the general case.",
-              },
-              {
-                title: "Work it through",
-                body: "Carry the approach out one move at a time and write down each result.",
-              },
-              {
-                title: "Check the result",
-                body: "Test your answer against your small example. If they disagree, return to the step where they first differ.",
-              },
-            ],
-          };
-          db.doubts.unshift({ id: answer.id, question, createdAt: now(), status: "demo" });
-          return answer;
-        },
-      }
-    ),
-  // POST /tutor/clarify  body: { answerId, stepIndex, stepTitle }  returns { text }
-  clarify: (body: { answerId: string; stepIndex: number; stepTitle: string }) =>
+  // POST /tutor/ask  body: { question, mode?, marks?, subject_code?, branch?, semester?, conversationId?, history? }
+  ask: (body: {
+    question: string;
+    mode?: "vtu" | "general";
+    marks?: any;
+    subject_code?: string;
+    branch?: string;
+    semester?: number;
+    conversationId?: string | null;
+    history?: any[];
+  }) =>
+    http<any>("/tutor/ask", {
+      method: "POST",
+      body,
+    }),
+  // POST /tutor/clarify  body: { stepTitle, stepBody?, question?, attempt? }  returns { text }
+  clarify: (body: { answerId?: string; stepIndex?: number; stepTitle: string; stepBody?: string; question?: string; attempt?: number }) =>
     http<{ text: string }>("/tutor/clarify", {
       method: "POST",
       body,
-      mock: ({ stepTitle }: { stepTitle: string }) => ({
-        text: `Demo explanation for "${stepTitle}". Once the AI backend is connected, this will rephrase the step with a simpler example.`,
-      }),
     }),
-  // POST /tutor/chat  body: { message, conversation, sessionState }  returns SocraticChatResponse
+  // POST /tutor/chat
   chat: (body: any) =>
     http<any>("/tutor/chat", {
       method: "POST",
       body,
     }),
+  // GET /tutor/conversations
+  conversations: () => http<any[]>("/tutor/conversations"),
+  // GET /tutor/conversations/:id
+  conversation: (id: string) => http<any>(`/tutor/conversations/${id}`),
   // GET /tutor/history
-  history: () => http<typeof db.doubts>("/tutor/history", { mock: () => db.doubts }),
+  history: () => http<any[]>("/tutor/history"),
+};
+
+export const notebook = {
+  list: (params?: { q?: string; mode?: string; subject?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set("q", params.q);
+    if (params?.mode) qs.set("mode", params.mode);
+    if (params?.subject) qs.set("subject", params.subject);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return http<any[]>(`/notebook${suffix}`);
+  },
+  save: (body: {
+    question: string;
+    answer_text: string;
+    steps?: any[];
+    mode?: "vtu" | "general";
+    subject_code?: string | null;
+    topic?: string | null;
+    citations?: any[];
+    tags?: string[];
+  }) =>
+    http<any>("/notebook", {
+      method: "POST",
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; id: string }>(`/notebook/${id}`, {
+      method: "DELETE",
+    }),
 };
 
 export const community = {
-  // GET /community/posts
-  list: () => http<MockPost[]>("/community/posts", { mock: () => db.posts }),
-  // POST /community/posts  body: { body, tag, anonymous }
-  create: (body: { body: string; tag: string; anonymous: boolean }) =>
-    http<MockPost>("/community/posts", {
+  list: () => http<any[]>("/community/posts"),
+  create: (body: { body: string; tag: string; title?: string; subject_code?: string; is_announcement?: boolean }) =>
+    http<any>("/community/posts", {
       method: "POST",
       body,
-      mock: (b: { body: string; tag: string; anonymous: boolean }) => {
-        const post: MockPost = {
-          id: nid("p"),
-          author: b.anonymous ? "Anonymous" : db.users.student.name,
-          anonymous: b.anonymous,
-          tag: b.tag,
-          body: b.body,
-          createdAt: now(),
-          upvotes: 0,
-          upvoted: false,
-          replies: [],
-        };
-        db.posts.unshift(post);
-        return post;
-      },
     }),
-  // POST /community/posts/:id/upvote
   upvote: (id: string) =>
     http<{ id: string; upvotes: number; upvoted: boolean }>(`/community/posts/${id}/upvote`, {
       method: "POST",
-      mock: () => {
-        const p = db.posts.find((x) => x.id === id);
-        if (p) {
-          p.upvoted = !p.upvoted;
-          p.upvotes += p.upvoted ? 1 : -1;
-          return { id, upvotes: p.upvotes, upvoted: p.upvoted };
-        }
-        return { id, upvotes: 0, upvoted: false };
-      },
     }),
-  // POST /community/posts/:id/replies  body: { body }
   reply: (id: string, text: string) =>
-    http<{ id: string; author: string; body: string; createdAt: string }>(
-      `/community/posts/${id}/replies`,
-      {
-        method: "POST",
-        body: { body: text },
-        mock: () => {
-          const reply = {
-            id: nid("r"),
-            author: db.users.student.name,
-            body: text,
-            createdAt: now(),
-          };
-          const p = db.posts.find((x) => x.id === id);
-          if (p) p.replies.push(reply);
-          return reply;
-        },
-      }
-    ),
+    http<any>(`/community/posts/${id}/replies`, {
+      method: "POST",
+      body: { body: text },
+    }),
+  report: (target_type: "post" | "reply", target_id: string, reason?: string) =>
+    http<{ reported: boolean; hidden: boolean }>("/community/report", {
+      method: "POST",
+      body: { target_type, target_id, reason },
+    }),
+  remove: (id: string) =>
+    http<{ removed: boolean; id: string }>(`/community/posts/${id}`, {
+      method: "DELETE",
+    }),
 };
 
 export const projects = {
@@ -281,9 +244,13 @@ export const lessons = {
 export const rewards = {
   // GET /rewards/summary
   summary: () =>
-    http<{ points: number; streak: number; badges: typeof db.badges }>("/rewards/summary", {
-      mock: () => ({ points: db.points, streak: db.streak, badges: db.badges }),
-    }),
+    http<{
+      points: number;
+      streak: number;
+      badges: typeof db.badges;
+      transactions?: Array<{ id: string; action: string; points: number; created_at: string }>;
+      rank?: number;
+    }>("/rewards/summary"),
   // GET /rewards/leaderboard?scope=class|college&range=week|all
   leaderboard: (scope: "class" | "college", range: "week" | "all") =>
     http<Array<{ name: string; points: number; you: boolean; rank: number }>>(
@@ -311,33 +278,7 @@ export const rewards = {
 
 export const notifications = {
   // GET /notifications
-  list: (role: "student" | "faculty") =>
-    http<typeof db.notifications>("/notifications", {
-      mock: () => db.notifications.filter((n) => n.audience === role),
-    }),
-  // POST /notifications/:id/read
-  markRead: (id: string) =>
-    http<{ id: string }>(`/notifications/${id}/read`, {
-      method: "POST",
-      mock: () => {
-        const n = db.notifications.find((x) => x.id === id);
-        if (n) n.read = true;
-        return { id };
-      },
-    }),
-  // POST /notifications/read-all
-  markAllRead: (role: "student" | "faculty") =>
-    http<{ ok: boolean }>("/notifications/read-all", {
-      method: "POST",
-      mock: () => {
-        db.notifications
-          .filter((n) => n.audience === role)
-          .forEach((n) => {
-            n.read = true;
-          });
-        return { ok: true };
-      },
-    }),
+  list: (_role?: "student" | "faculty") => http<any[]>("/notifications"),
 };
 
 export const profile = {

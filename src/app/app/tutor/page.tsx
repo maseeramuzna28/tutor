@@ -1,83 +1,145 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import dynamic from "next/dynamic";
 import useAsync from "@/hooks/useAsync";
-import { tutor } from "@/services";
+import { tutor, notebook } from "@/services";
 import PageHeader from "@/components/ui/PageHeader";
 import Tabs, { TabPanel } from "@/components/ui/Tabs";
 import { Loading, ErrorState, Empty } from "@/components/ui/States";
-import { Mic, ArrowRight } from "@/components/Icons";
+import { ArrowRight, Mic } from "@/components/Icons";
+import { Award, BookOpen, ChevronUp, FileCheck, FileText, GraduationCap, SlidersHorizontal, Sparkles } from "lucide-react";
 import { timeAgo } from "@/utils/format";
 import RequireRole from "@/components/App/RequireRole";
-import VisualFlowchart, { MathBlock } from "@/components/ui/VisualFlowchart";
-import SocraticTutorCompanion from "@/components/SocraticTutorCompanion";
-import { Question } from "@/lib/types";
+import { MathBlock } from "@/components/ui/VisualFlowchart";
 import { speakSocraticTurn, stopAllSpeech } from "@/lib/voice/speechAudioEngine";
 import { renderMathToHTML } from "@/components/MathStepRenderer";
 
-function AnswerView({
-  answer,
-  shown,
-  setShown,
-}: {
-  answer: {
-    id: string;
-    question: string;
-    isDemo: boolean;
-    concept?: string;
-    root_cause?: string;
-    subject?: string;
-    flowchart?: any;
-    steps: Array<{ title: string; body: string; latex?: string }>;
-  };
-  shown: number;
-  setShown: (n: number | ((prev: number) => number)) => void;
-}) {
-  const [more, setMore] = useState<Record<number, { loading?: boolean; text?: string; error?: string }>>({});
-  const [speaking, setSpeaking] = useState(false);
-  const [canSpeak, setCanSpeak] = useState(false);
-  const [pinned, setPinned] = useState(false);
+const AnswerKeyRenderer = dynamic(() => import("@/components/Tutor/AnswerKeyRenderer"), {
+  ssr: false,
+  loading: () => <Loading label="Loading Model Answer Key & Diagrams..." />,
+});
+const PdfRagManager = dynamic(() => import("@/components/Tutor/PdfRagManager"), {
+  ssr: false,
+  loading: () => <Loading label="Loading PDF Manager..." />,
+});
 
-  const pinToNotebook = () => {
+const AK_CACHE_KEY = "tuto_ak_cache_v1";
+
+function readClientCache(key: string) {
+  try {
+    const raw = localStorage.getItem(AK_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    const entry = map?.[key];
+    if (entry && Date.now() - entry.ts < 1000 * 60 * 60) return entry.val;
+  } catch {}
+  return null;
+}
+
+function writeClientCache(key: string, val: any) {
+  try {
+    const raw = localStorage.getItem(AK_CACHE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    const keys = Object.keys(map);
+    if (keys.length > 40) delete map[keys[0]];
+    map[key] = { ts: Date.now(), val };
+    localStorage.setItem(AK_CACHE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+const VTU_SUBJECTS = [
+  { code: "BMATS101", name: "Engineering Mathematics M1", semester: 1 },
+  { code: "BMATS201", name: "Engineering Mathematics M2", semester: 2 },
+  { code: "BCS301", name: "Engineering Mathematics M3", semester: 3 },
+  { code: "BCS304", name: "Data Structures & Algorithms (DSA)", semester: 3 },
+  { code: "BMATS401", name: "Engineering Mathematics M4", semester: 4 },
+  { code: "BCS405A", name: "Discrete Mathematical Structures", semester: 4 },
+  { code: "BCS502", name: "Computer Networks (CN)", semester: 5 },
+  { code: "BCS503", name: "Theory of Computation (TOC)", semester: 5 },
+];
+
+function StepByStepAnswer({
+  answer,
+  onFollowUp,
+  onRegenerate,
+}: {
+  answer: any;
+  onFollowUp: (q: string) => void;
+  onRegenerate: () => void;
+}) {
+  const steps: any[] = Array.isArray(answer.steps) && answer.steps.length > 0
+    ? answer.steps
+    : [{ title: answer.concept || "Explanation", explanation: answer.spoken_answer || answer.response || "" }];
+
+  const [revealedCount, setRevealedCount] = useState(1);
+  const [simplified, setSimplified] = useState<Record<number, { loading?: boolean; attempts: number; items: string[]; error?: string }>>({});
+  const [showSources, setShowSources] = useState(false);
+  const [savedNotice, setSavedNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [followUpText, setFollowUpText] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+
+  useEffect(() => {
+    setRevealedCount(1);
+    setSimplified({});
+    setSavedNotice("");
+    return () => stopAllSpeech();
+  }, [answer.id]);
+
+  const simplifyStep = async (idx: number) => {
+    const step = steps[idx];
+    const prev = simplified[idx] || { attempts: 0, items: [] };
+    const nextAttempt = prev.attempts + 1;
+    setSimplified((s) => ({ ...s, [idx]: { ...prev, loading: true, error: undefined } }));
     try {
-      const stored = localStorage.getItem("tuto_notebook_pages_v1");
-      const currentPages = stored ? JSON.parse(stored) : [];
-      const newPage = {
-        id: `page-${Date.now()}`,
-        title: `${answer.concept || 'Tutor Solution'}: ${answer.question.slice(0, 35)}`,
-        subject: answer.subject || "Academic Studies",
-        updatedAt: "Just now",
-        content: `# ${answer.concept || 'AI Socratic Solution'}\n\n**Question**: ${answer.question}\n\n**Prerequisite Knowledge Gap**: ${answer.root_cause || 'None'}\n\n## Step-by-Step Proof Pipeline\n` +
-          answer.steps.map((s: any, idx: number) => `### Step ${idx + 1}: ${s.title}\n${s.body}`).join('\n\n') +
-          ((answer as any).analogy ? `\n\n> **Analogy**: ${(answer as any).analogy}\n` : '') +
-          `\n*Captured from AI Tutor on ${new Date().toLocaleDateString()}*\n`,
-      };
-      localStorage.setItem("tuto_notebook_pages_v1", JSON.stringify([newPage, ...currentPages]));
-      setPinned(true);
-      setTimeout(() => setPinned(false), 3000);
-    } catch (e) {
-      console.error(e);
+      const r = await tutor.clarify({
+        stepIndex: idx,
+        stepTitle: step.title,
+        stepBody: step.explanation || step.body || "",
+        question: answer.question,
+        attempt: nextAttempt,
+      });
+      setSimplified((s) => ({
+        ...s,
+        [idx]: {
+          loading: false,
+          attempts: nextAttempt,
+          items: [...prev.items, r.text],
+        },
+      }));
+    } catch (err: any) {
+      setSimplified((s) => ({
+        ...s,
+        [idx]: { ...prev, loading: false, error: err.message || "Could not simplify step." },
+      }));
     }
   };
 
-  useEffect(() => {
-    setCanSpeak(typeof window !== "undefined" && "speechSynthesis" in window);
-    return () => {
-      stopAllSpeech();
-    };
-  }, []);
-
-  const clarify = async (i: number) => {
-    setMore((m) => ({ ...m, [i]: { loading: true } }));
+  const handleSaveToNotebook = async () => {
+    setSaving(true);
+    setSavedNotice("");
     try {
-      const r = await tutor.clarify({
-        answerId: answer.id,
-        stepIndex: i,
-        stepTitle: answer.steps[i].title,
+      const fullAnswerText =
+        answer.spoken_answer ||
+        answer.response ||
+        steps.map((s, i) => `Step ${i + 1}: ${s.title}\n${s.explanation || s.body || ""}`).join("\n\n");
+
+      await notebook.save({
+        question: answer.question,
+        answer_text: fullAnswerText,
+        steps,
+        mode: answer.mode === "general" ? "general" : "vtu",
+        subject_code: answer.mode === "general" ? null : (answer.subject_code || answer.subject || null),
+        topic: answer.concept || answer.topic || null,
+        citations: answer.citations || [],
       });
-      setMore((m) => ({ ...m, [i]: { text: r.text } }));
+      setSavedNotice("Saved privately to My Notebook.");
     } catch (err: any) {
-      setMore((m) => ({ ...m, [i]: { error: err.message } }));
+      setSavedNotice(err.message || "Could not save note.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -87,470 +149,270 @@ function AnswerView({
       setSpeaking(false);
       return;
     }
-    const currentStep = answer.steps[shown - 1] || answer.steps[0];
-    const text =
-      (currentStep as any).teaching_speech ||
-      `Step ${shown}. ${currentStep.title}. ${(currentStep.body || '').split('.')[0]}.`;
-    const checkQ = (currentStep as any).check_question || "Does this make intuitive sense?";
-
+    const step = steps[Math.min(revealedCount - 1, steps.length - 1)];
+    const speech = step?.explanation || step?.body || answer.spoken_answer || "";
     speakSocraticTurn({
-      text,
-      checkQuestion: checkQ,
-      rate: 0.90, // Calibrated 0.90x speed for Siri-level clarity
+      text: `Step ${Math.min(revealedCount, steps.length)}. ${step?.title || ""}. ${speech}`,
+      rate: 0.92,
       onStart: () => setSpeaking(true),
       onEnd: () => setSpeaking(false),
       onError: () => setSpeaking(false),
     });
   };
 
-  const adaptedQuestion: Question = {
-    id: answer.id,
-    text: answer.question,
-    spoken_answer: (answer as any).spoken_answer || answer.steps[0]?.body || "",
-    tutor_intro: (answer as any).tutor_intro,
-    tutor_wrapup: (answer as any).tutor_wrapup,
-    steps: answer.steps.map((s: any, idx: number) => ({
-      step_number: s.step_number || s.step || idx + 1,
-      title: s.title || `Step ${idx + 1}`,
-      explanation: s.body || s.explanation || "",
-      latex: s.latex || s.equation_or_code,
-      teaching_speech: s.teaching_speech || `Step ${idx + 1}: ${s.title}. ${(s.body || '').split('.')[0]}.`,
-      check_question: s.check_question || "Does this step make intuitive sense so far?",
-      auto_notes: s.auto_notes,
-    })),
-    subject: answer.subject || "Data Structures & Algorithms",
-    concept: answer.concept || "Root-Cause Learning",
-    root_cause: answer.root_cause || "Fundamental Invariant Transition",
-    visibility: "private",
-    resolution_status: "open",
-    college: "Campus",
-    created_at: new Date().toISOString(),
-  };
+  const isVtu = answer.mode !== "general";
+  const citations = Array.isArray(answer.citations) ? answer.citations : [];
 
   return (
-    <section className="grid" aria-label="Answer">
-      {answer.isDemo ? (
-        <p className="notice">
-          Demo response. This was not written by an AI. It shows how a step by step answer will look once the AI backend is connected.
-        </p>
-      ) : (
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "8px",
-            padding: "6px 14px",
-            background: "rgba(200, 16, 46, 0.06)",
-            border: "1px solid rgba(200, 16, 46, 0.25)",
-            color: "var(--signal-red, #c8102e)",
-            fontFamily: "var(--font-mono, monospace)",
-            fontSize: "12px",
-            letterSpacing: "0.04em",
-            textTransform: "uppercase",
-            borderRadius: "2px",
-            marginBottom: "16px",
-            width: "fit-content",
-          }}
-        >
-          <span
-            style={{
-              display: "inline-block",
-              width: "7px",
-              height: "7px",
-              borderRadius: "50%",
-              background: "#10b981",
-              boxShadow: "0 0 8px rgba(16, 185, 129, 0.6)",
-            }}
-          />
-          Interactive Socratic Session Active • {(answer as any).model || "TUTO Academic Engine"}
+    <section aria-label="Step-by-step teaching" style={{ maxWidth: "52rem" }}>
+      {/* Clean Top Action Bar */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 10,
+          paddingBottom: 12,
+          marginBottom: 20,
+          borderBottom: "1px solid var(--rule, #cfccc7)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span className="tag">
+            {isVtu ? `VTU RAG · ${answer.subject_code || answer.subject || "2022 Scheme"}` : "General AI"}
+          </span>
+          {answer.model && (
+            <span className="meta">
+              Engine: {answer.provider === "groq" ? "Groq" : "Gemini"} ({answer.model})
+            </span>
+          )}
+          {isVtu && answer.insufficient_context && (
+            <span className="tag" style={{ background: "#fef2f2", color: "#991b1b" }}>
+              Limited Knowledge Base Match
+            </span>
+          )}
         </div>
+
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <button type="button" className="btn-text" onClick={toggleSpeak} style={{ fontSize: 12 }}>
+            {speaking ? "Stop Voice" : "Read Step Aloud"}
+          </button>
+          {isVtu && citations.length > 0 && (
+            <button
+              type="button"
+              className="btn-text"
+              onClick={() => setShowSources((v) => !v)}
+              style={{ fontSize: 12 }}
+            >
+              {showSources ? "Hide Sources" : `View Sources (${citations.length})`}
+            </button>
+          )}
+          <button type="button" className="btn-text" onClick={onRegenerate} style={{ fontSize: 12 }}>
+            Regenerate
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={handleSaveToNotebook}
+            disabled={saving}
+          >
+            {saving ? "Saving…" : "Save to Notebook"}
+          </button>
+        </div>
+      </div>
+
+      {savedNotice && (
+        <p className="notice notice--ok" role="status" style={{ marginBottom: 16 }}>
+          {savedNotice}{" "}
+          <Link href="/app/notebook" style={{ textDecoration: "underline", marginLeft: 6 }}>
+            Open My Notebook
+          </Link>
+        </p>
       )}
 
-      {/* Verified VTU 2022 Scheme PDF Citations or Uploaded PDF Evidence Citations */}
-      {(answer as any).citations && (answer as any).citations.length > 0 && (
-        <div style={{
-          marginBottom: "16px",
-          padding: "10px 14px",
-          background: (answer as any).foundInPdf === false ? "rgba(239, 68, 68, 0.08)" : "rgba(16, 185, 129, 0.08)",
-          border: (answer as any).foundInPdf === false ? "1px solid rgba(239, 68, 68, 0.35)" : "1px solid rgba(16, 185, 129, 0.3)",
-          borderRadius: "4px"
-        }}>
-          <div style={{
-            fontSize: "10px",
-            fontFamily: "var(--font-mono, monospace)",
-            fontWeight: "bold",
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            color: (answer as any).foundInPdf === false ? "#991b1b" : "#065f46",
-            marginBottom: "4px"
-          }}>
-            {(answer as any).isUploadedPdf
-              ? ((answer as any).foundInPdf === false
-                  ? "Uploaded PDF Checked — Requested Topic Not Found in Document"
-                  : `Uploaded PDF Evidence Citations (${(answer as any).totalPages || 1} Pages Scanned)`)
-              : "Verified VTU 2022 Scheme Syllabus Citations"}
-          </div>
-          {(answer as any).citations.map((c: any, i: number) => (
-            <div key={i} style={{ fontSize: "12px", fontFamily: "var(--font-mono, monospace)", color: (answer as any).foundInPdf === false ? "#b91c1c" : "#047857", marginBottom: "2px" }}>
-              📄 {c.document_name}{c.page_number ? ` · p.${c.page_number}` : ""} · {c.subject_code}
-              {c.excerpt ? <span style={{ display: "block", fontSize: "11px", opacity: 0.85, fontStyle: "italic" }}>&ldquo;{c.excerpt}&rdquo;</span> : null}
-            </div>
+      {/* Expandable Sources Drawer (VTU Mode) */}
+      {showSources && citations.length > 0 && (
+        <div
+          style={{
+            marginBottom: 20,
+            padding: "12px 16px",
+            background: "var(--surface, #fcfcfb)",
+            borderLeft: "3px solid var(--ink, #14100f)",
+          }}
+        >
+          <p className="meta" style={{ fontWeight: 700, marginBottom: 6 }}>
+            Retrieved VTU Syllabus Sources
+          </p>
+          {citations.map((c: any, idx: number) => (
+            <p key={idx} className="meta" style={{ margin: "3px 0" }}>
+              {c.document_name}
+              {c.page_number ? ` · Page ${c.page_number}` : ""}
+              {c.subject_code ? ` · ${c.subject_code}` : ""}
+              {c.excerpt ? ` — "${c.excerpt}"` : ""}
+            </p>
           ))}
         </div>
       )}
 
-      {/* Estimated Answer Structure & Mark Breakdown */}
-      {(answer as any).estimated_marks_distribution && (answer as any).estimated_marks_distribution.length > 0 && (
-        <div style={{
-          marginBottom: "16px",
-          padding: "10px 14px",
-          background: "var(--surface)",
-          border: "1px solid var(--rule)",
-          borderRadius: "4px"
-        }}>
-          <div style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "8px"
-          }}>
-            <span style={{
-              fontSize: "10px",
-              fontFamily: "var(--font-mono, monospace)",
-              fontWeight: "bold",
-              textTransform: "uppercase",
-              letterSpacing: "0.05em",
-              color: "var(--text-muted)"
-            }}>
-              {(answer as any).is_official_marking_scheme ? "Official VTU Marking Scheme" : "Estimated Answer Structure"}
-            </span>
-            {(answer as any).marks && (
-              <span style={{ fontSize: "10px", fontFamily: "var(--font-mono, monospace)", color: "var(--signal)" }}>
-                {(answer as any).marks} Marks Total
-              </span>
-            )}
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            {(answer as any).estimated_marks_distribution.map((item: any, idx: number) => (
-              <div key={idx} style={{
-                background: "var(--paper)",
-                border: "1px solid var(--rule)",
-                padding: "4px 8px",
-                borderRadius: "2px",
-                fontSize: "11px"
-              }}>
-                <strong style={{ color: "var(--signal)", marginRight: "4px" }}>{item.marks}M</strong>
-                <span>{item.section}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+      {/* Insufficient RAG Context Warning */}
+      {isVtu && answer.insufficient_context && !answer.isUploadedPdf && (
+        <p className="notice" style={{ marginBottom: 18 }}>
+          Note: Retrieved chunks in the VTU database had low coverage for this exact question. Avoid relying on unverified claims without checking your prescribed VTU textbook.
+        </p>
       )}
 
-      {/* Socratic Interactive AI Tutor Companion */}
-      <div style={{ marginBottom: "20px" }}>
-        <SocraticTutorCompanion
-          question={adaptedQuestion}
-          activeStepIndex={Math.max(0, shown - 1)}
-          onStepChange={(newIdx) => setShown(newIdx + 1)}
-        />
-      </div>
+      {/* Readable Question Heading */}
+      <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 18, lineHeight: 1.35 }}>
+        {answer.question}
+      </h2>
 
-      {/* Visual Pipeline Flowchart & Concept Diagram */}
-      <VisualFlowchart
-        flowchart={
-          answer.flowchart || {
-            title: "Solution Logic Pipeline",
-            nodes: [
-              {
-                id: "start",
-                label: answer.question.length > 30 ? answer.question.slice(0, 28) + "..." : answer.question,
-                type: "start",
-                stepIndex: 0,
-                tag: "Problem State",
-                desc: "Define boundary conditions and unknowns.",
-              },
-              ...answer.steps.map((s, idx) => ({
-                id: `step-${idx + 1}`,
-                label: s.title,
-                type: idx === answer.steps.length - 1 ? "end" : (idx === 1 ? "decision" : "process"),
-                stepIndex: idx,
-                tag: `Step ${idx + 1}`,
-                desc: (s.body.split(".")[0] || s.title) + ".",
-              })),
-            ],
-          }
-        }
-        currentStep={shown}
-        onSelectStep={(n) => setShown(n)}
-        concept={answer.concept || "Root-Cause Learning"}
-        rootCause={answer.root_cause || "Foundational Prerequisite Gap"}
-        subject={answer.subject || "Computer Science & Engineering"}
-      />
+      {/* Step-by-Step Progressive Teaching */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+        {steps.slice(0, revealedCount).map((s: any, idx: number) => {
+          const body = s.explanation || s.body || "";
+          const formula = s.equation_or_code || s.latex || "";
+          const simState = simplified[idx];
+          const isCurrent = idx === revealedCount - 1;
+          const hasNext = idx + 1 < steps.length;
 
-      <ol className="steps">
-        {answer.steps.slice(0, shown).map((s, i) => (
-          <li className="step" key={i}>
-            <h3 dangerouslySetInnerHTML={{ __html: renderMathToHTML(s.title) }} />
+          return (
             <div
-              className="step__body"
-              style={{ fontSize: "13px", lineHeight: "1.6", color: "var(--ink-2)", marginBottom: "8px" }}
-              dangerouslySetInnerHTML={{ __html: renderMathToHTML(s.body) }}
-            />
-            {s.latex && !s.body.includes(s.latex) && <MathBlock formula={s.latex} />}
-            <button
-              type="button"
-              className="btn-text"
-              onClick={() => clarify(i)}
-              disabled={more[i] && more[i].loading}
+              key={idx}
+              style={{
+                paddingBottom: 20,
+                borderBottom: "1px solid var(--rule, #cfccc7)",
+              }}
             >
-              I am confused here
-            </button>
-            {more[i] && (
-              <div className="step__more" role="status">
-                {more[i].loading && "Finding a simpler explanation..."}
-                {more[i].text}
-                {more[i].error && <span className="field__error">{more[i].error}</span>}
-              </div>
-            )}
-          </li>
-        ))}
-      </ol>
+              <p
+                style={{
+                  fontFamily: "var(--font-mono, monospace)",
+                  fontSize: 11,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  color: "var(--signal, #c8102e)",
+                  marginBottom: 4,
+                  fontWeight: 700,
+                }}
+              >
+                Step {idx + 1} of {steps.length}
+              </p>
 
-      {/* Quick Revision & Memorization Support Card */}
-      {(answer as any).quick_revision && (
-        <div style={{
-          marginTop: "24px",
-          marginBottom: "16px",
-          padding: "16px",
-          background: "var(--surface)",
-          border: "1px solid var(--rule)",
-          borderRadius: "4px"
-        }}>
-          <div style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            borderBottom: "1px solid var(--rule)",
-            paddingBottom: "8px",
-            marginBottom: "12px"
-          }}>
-            <span style={{
-              fontSize: "11px",
-              fontFamily: "var(--font-mono, monospace)",
-              fontWeight: "bold",
-              textTransform: "uppercase",
-              letterSpacing: "0.05em",
-              color: "var(--signal)",
-              display: "flex",
-              alignItems: "center",
-              gap: "6px"
-            }}>
-              ⚡ Quick Revision & Memorization Card
-            </span>
-            <span style={{ fontSize: "10px", fontFamily: "var(--font-mono, monospace)", color: "var(--text-muted)" }}>
-              VTU Exam Preparation
-            </span>
-          </div>
+              <h3
+                style={{ fontSize: 18, fontWeight: 700, margin: "0 0 10px 0" }}
+                dangerouslySetInnerHTML={{ __html: renderMathToHTML(s.title || `Step ${idx + 1}`) }}
+              />
 
-          {(answer as any).quick_revision.keywords && (answer as any).quick_revision.keywords.length > 0 && (
-            <div style={{ marginBottom: "12px" }}>
-              <div style={{ fontSize: "10px", fontFamily: "var(--font-mono, monospace)", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "6px" }}>
-                Essential Keywords:
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                {(answer as any).quick_revision.keywords.map((kw: string, ki: number) => (
-                  <span key={ki} style={{
-                    fontSize: "11px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    background: "var(--paper)",
-                    border: "1px solid var(--rule)",
-                    padding: "2px 8px",
-                    borderRadius: "2px"
-                  }}>
-                    #{kw}
-                  </span>
-                ))}
+              <div
+                style={{ fontSize: 15, lineHeight: 1.75, color: "var(--ink, #14100f)" }}
+                dangerouslySetInnerHTML={{ __html: renderMathToHTML(body) }}
+              />
+
+              {formula && !body.includes(formula) && (
+                <div style={{ marginTop: 12 }}>
+                  <MathBlock formula={formula} />
+                </div>
+              )}
+
+              {/* Simplified explanations added dynamically */}
+              {simState?.items?.map((simText, si) => (
+                <div
+                  key={si}
+                  style={{
+                    marginTop: 14,
+                    padding: "12px 16px",
+                    background: "var(--surface, #fcfcfb)",
+                    borderLeft: "3px solid var(--signal, #c8102e)",
+                    fontSize: 14,
+                    lineHeight: 1.65,
+                  }}
+                >
+                  <p className="meta" style={{ fontWeight: 700, marginBottom: 4 }}>
+                    Simpler Explanation #{si + 1}
+                  </p>
+                  <div dangerouslySetInnerHTML={{ __html: renderMathToHTML(simText) }} />
+                </div>
+              ))}
+
+              {simState?.error && (
+                <p className="field__error" style={{ marginTop: 8 }}>{simState.error}</p>
+              )}
+
+              {/* Step Action Bar: Understood (Next Step) + Simplify More */}
+              <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap", alignItems: "center" }}>
+                {isCurrent && hasNext && (
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => setRevealedCount((c) => Math.min(steps.length, c + 1))}
+                  >
+                    Understood — Continue to next step <ArrowRight size={14} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={simState?.loading}
+                  onClick={() => simplifyStep(idx)}
+                >
+                  {simState?.loading ? "Simplifying…" : "Simplify More"}
+                </button>
               </div>
             </div>
-          )}
+          );
+        })}
+      </div>
 
-          {(answer as any).quick_revision.points && (answer as any).quick_revision.points.length > 0 && (
-            <div style={{ marginBottom: "12px" }}>
-              <div style={{ fontSize: "10px", fontFamily: "var(--font-mono, monospace)", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "4px" }}>
-                Core Points to Remember:
-              </div>
-              <ul style={{ listStyleType: "disc", paddingLeft: "20px", fontSize: "12px", lineHeight: "1.6" }}>
-                {(answer as any).quick_revision.points.map((pt: string, pi: number) => (
-                  <li key={pi}>{pt}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {(answer as any).quick_revision.mnemonic && (
-            <div style={{
-              background: "rgba(245, 158, 11, 0.08)",
-              border: "1px solid rgba(245, 158, 11, 0.3)",
-              padding: "10px 12px",
-              borderRadius: "4px",
-              fontSize: "12px"
-            }}>
-              <strong style={{ color: "#b45309", marginRight: "6px" }}>💡 Memory Trick:</strong>
-              <span>{(answer as any).quick_revision.mnemonic}</span>
-            </div>
-          )}
+      {/* Quick Takeaways once final step is reached */}
+      {revealedCount >= steps.length && answer.quick_revision?.points?.length > 0 && (
+        <div style={{ marginTop: 24, padding: "14px 16px", background: "var(--surface, #fcfcfb)" }}>
+          <p className="meta" style={{ fontWeight: 700, marginBottom: 6 }}>
+            Final Understanding &amp; Key Takeaways
+          </p>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, lineHeight: 1.6 }}>
+            {answer.quick_revision.points.map((pt: string, i: number) => (
+              <li key={i}>{pt}</li>
+            ))}
+          </ul>
         </div>
       )}
 
-      <div className="row">
-        {shown < answer.steps.length && (
-          <>
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={() => setShown(shown + 1)}
-            >
-              Show next step <ArrowRight size={16} />
-            </button>
-            <button
-              type="button"
-              className="btn-text"
-              onClick={() => setShown(answer.steps.length)}
-            >
-              Show all steps
-            </button>
-          </>
-        )}
-        {canSpeak && (
-          <button
-            type="button"
-            className="btn-text"
-            aria-pressed={speaking}
-            onClick={toggleSpeak}
-          >
-            {speaking ? "Stop reading" : "Read aloud"}
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn-text"
-          onClick={pinToNotebook}
+      {/* Ask a Follow-Up Question */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (followUpText.trim().length < 2) return;
+          onFollowUp(followUpText.trim());
+          setFollowUpText("");
+        }}
+        style={{ display: "flex", gap: 8, marginTop: 24 }}
+      >
+        <input
+          type="text"
+          value={followUpText}
+          onChange={(e) => setFollowUpText(e.target.value)}
+          placeholder="Ask a follow-up question about this topic..."
           style={{
-            color: pinned ? "#10b981" : "var(--red, #c8102e)",
-            fontWeight: 500,
+            flex: 1,
+            padding: "10px 14px",
+            border: "1px solid var(--rule, #cfccc7)",
+            borderRadius: 4,
+            fontSize: 14,
           }}
-        >
-          {pinned ? "✓ Pinned to Smart Notebook" : "📓 Pin to Notebook"}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function VoicePanel({ onUse }: { onUse: (t: string) => void }) {
-  const [listening, setListening] = useState(false);
-  const [text, setText] = useState("");
-  const [err, setErr] = useState("");
-  const [supported, setSupported] = useState<boolean | null>(null);
-  const recRef = useRef<any>(null);
-
-  useEffect(() => {
-    const hasSR = Boolean(
-      typeof window !== "undefined" &&
-        ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
-    );
-    setSupported(hasSR);
-
-    return () => {
-      if (recRef.current) recRef.current.stop();
-    };
-  }, []);
-
-  if (supported === false) {
-    return (
-      <div className="state">
-        Voice input is not supported in this browser. Try a recent version of Chrome or Edge, or type your question on the Ask tab.
-      </div>
-    );
-  }
-
-  const start = () => {
-    setErr("");
-    setText("");
-    const SR =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) return;
-    const rec = new SR();
-    rec.lang = "en-IN";
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.onresult = (e: any) =>
-      setText(Array.from(e.results).map((r: any) => r[0].transcript).join(" "));
-    rec.onerror = (e: any) => {
-      setErr(
-        e.error === "not-allowed"
-          ? "Microphone access was blocked. Allow it in your browser settings to use voice."
-          : "Voice input stopped unexpectedly. Try again."
-      );
-      setListening(false);
-    };
-    rec.onend = () => setListening(false);
-    recRef.current = rec;
-    rec.start();
-    setListening(true);
-  };
-
-  const stop = () => {
-    if (recRef.current) recRef.current.stop();
-  };
-
-  return (
-    <div className="grid" style={{ maxWidth: "40rem" }}>
-      <button
-        type="button"
-        className="mic"
-        aria-pressed={listening}
-        onClick={listening ? stop : start}
-      >
-        <Mic size={32} />
-        <span className="sr-only">
-          {listening ? "Stop listening" : "Start speaking"}
-        </span>
-      </button>
-      <p className="meta">
-        {listening ? "Listening. Speak your question." : "Press the microphone and speak your question."}
-      </p>
-      <p className="meta">
-        Your browser may send your audio to its own speech service to turn it into text.
-      </p>
-      {err && <p className="notice notice--error" role="alert">{err}</p>}
-      <div className="field">
-        <label htmlFor="voice-text">What I heard</label>
-        <textarea
-          id="voice-text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
         />
-      </div>
-      <button
-        type="button"
-        className="btn btn--primary"
-        disabled={text.trim().length < 5}
-        onClick={() => onUse(text)}
-      >
-        Ask this question <ArrowRight />
-      </button>
-    </div>
+        <button type="submit" className="btn btn--primary btn--sm" disabled={followUpText.trim().length < 2}>
+          Ask Follow-Up <ArrowRight size={14} />
+        </button>
+      </form>
+    </section>
   );
 }
 
 function PdfUploadPanel({
   onAnalyzed,
-  marks,
 }: {
   onAnalyzed: (solution: any, uploadedFile: File, initialQuestion: string) => void;
-  marks: string;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [prompt, setPrompt] = useState("");
@@ -568,25 +430,13 @@ function PdfUploadPanel({
 
     const formData = new FormData();
     formData.append("file", file);
-    if (prompt.trim()) {
-      formData.append("question", prompt.trim());
-    }
-    if (marks && marks !== "auto") {
-      formData.append("marks", marks);
-    }
+    if (prompt.trim()) formData.append("question", prompt.trim());
 
     try {
-      const res = await fetch("/api/pdf/analyze", {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) {
-        const errJson = await res.json();
-        throw new Error(errJson.error || "Failed to analyze PDF document.");
-      }
+      const res = await fetch("/api/pdf/analyze", { method: "POST", body: formData });
       const json = await res.json();
-      const data = json.data || json;
-      onAnalyzed(data, file, prompt.trim());
+      if (!res.ok) throw new Error(json.error || "Failed to analyze PDF.");
+      onAnalyzed(json.data || json, file, prompt.trim());
     } catch (err: any) {
       setError(err.message || "Failed to analyze PDF.");
     } finally {
@@ -595,213 +445,358 @@ function PdfUploadPanel({
   };
 
   return (
-    <div className="voice-panel" style={{ maxWidth: "46rem" }}>
-      <p className="meta" style={{ marginBottom: "16px" }}>
-        Upload any PDF, lecture notes, textbook chapter, or image. TUTO reads the entire document page-by-page and answers every question strictly from the uploaded PDF with page citations.
+    <div style={{ maxWidth: "46rem" }}>
+      <p className="meta" style={{ marginBottom: 16 }}>
+        Upload any PDF, lecture handout, or image. TUTO reads every page of the document and answers strictly from the uploaded PDF with page citations.
       </p>
-
       {error && <p className="notice notice--error" role="alert">{error}</p>}
-
       <form onSubmit={handleUpload}>
         <div className="field">
-          <label htmlFor="pdf-doc">PDF or Study Material Document</label>
+          <label htmlFor="pdf-doc">PDF or Study Document</label>
           <input
             id="pdf-doc"
             type="file"
             accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.txt,.md"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
-            style={{
-              padding: "16px",
-              border: "1px dashed var(--rule, #cfccc7)",
-              background: "var(--surface, #fcfcfb)",
-              width: "100%",
-            }}
           />
           {file && (
-            <p className="meta" style={{ marginTop: "8px" }}>
+            <p className="meta" style={{ marginTop: 6 }}>
               Selected: <strong>{file.name}</strong> ({(file.size / 1024).toFixed(1)} KB)
             </p>
           )}
         </div>
-
-        <div className="field" style={{ marginTop: "16px" }}>
-          <label htmlFor="pdf-focus">Question About This PDF (Leave blank to summarize the entire PDF)</label>
+        <div className="field" style={{ marginTop: 14 }}>
+          <label htmlFor="pdf-focus">Question About This PDF (optional)</label>
           <input
             id="pdf-focus"
             type="text"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="e.g. Explain the convergence proof in section 2, or answer question 3 from this PDF"
+            placeholder="Leave blank for full-PDF summary, or ask a specific question"
           />
         </div>
-
-        <div style={{ marginTop: "20px" }}>
-          <button
-            type="submit"
-            className="btn btn--primary"
-            disabled={!file || uploading}
-          >
-            {uploading ? "Reading Entire PDF…" : "Analyze Entire PDF & Answer"} <ArrowRight />
-          </button>
-        </div>
+        <button type="submit" className="btn btn--primary" style={{ marginTop: 16 }} disabled={!file || uploading}>
+          {uploading ? "Reading Entire PDF…" : "Analyze PDF"} <ArrowRight />
+        </button>
       </form>
     </div>
   );
 }
 
-interface ActivePdfContext {
-  fileName: string;
-  totalPages: number;
-  pages: Array<{ pageNumber: number; text: string }>;
-  isScanned: boolean;
-  file: File;
-}
+function VoicePanel({ onUse }: { onUse: (text: string) => void }) {
+  const [listening, setListening] = useState(false);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState("");
+  const recRef = useRef<any>(null);
 
-function mapPdfDataToAnswer(data: any, questionLabel: string) {
-  return {
-    id: `pdf-${Date.now()}`,
-    question: questionLabel,
-    isDemo: false,
-    isUploadedPdf: true,
-    foundInPdf: data.foundInPdf !== false,
-    totalPages: data.totalPages || 1,
-    model: `PDF Grounded (${data.totalPages || 1} pages)`,
-    subject: data.subject,
-    concept: data.concept,
-    root_cause: data.root_cause,
-    spoken_answer: data.spoken_answer || data.summary,
-    citations: data.citations || [],
-    quick_revision: data.quick_revision,
-    estimated_marks_distribution: data.estimated_marks_distribution,
-    flowchart: data.flowchart,
-    steps: (data.steps || []).map((s: any) => ({
-      title: s.page_reference ? `${s.title} (${s.page_reference})` : s.title,
-      body: s.explanation,
-      latex: s.equation_or_code,
-    })),
-    analogy: data.analogy,
+  const toggle = () => {
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setErr("Voice input is not supported in this browser.");
+      return;
+    }
+    setErr("");
+    const rec = new SR();
+    rec.lang = "en-IN";
+    rec.interimResults = true;
+    rec.onresult = (e: any) =>
+      setText(Array.from(e.results).map((r: any) => r[0].transcript).join(" "));
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recRef.current = rec;
+    rec.start();
+    setListening(true);
   };
+
+  return (
+    <div style={{ maxWidth: "40rem" }}>
+      <button type="button" className="mic" aria-pressed={listening} onClick={toggle}>
+        <Mic size={28} />
+      </button>
+      <p className="meta" style={{ marginTop: 10 }}>
+        {listening ? "Listening… speak clearly." : "Click the mic to speak your question."}
+      </p>
+      {err && <p className="notice notice--error">{err}</p>}
+      <div className="field" style={{ marginTop: 12 }}>
+        <label htmlFor="voice-q">Transcript</label>
+        <textarea id="voice-q" value={text} onChange={(e) => setText(e.target.value)} />
+      </div>
+      <button
+        type="button"
+        className="btn btn--primary"
+        disabled={text.trim().length < 3}
+        onClick={() => onUse(text)}
+      >
+        Ask Tutor <ArrowRight />
+      </button>
+    </div>
+  );
 }
 
 function TutorContent() {
   const [tab, setTab] = useState("ask");
-  const [question, setQuestion] = useState("");
-  const [subjectCode, setSubjectCode] = useState("");
+  const [mode, setMode] = useState<"vtu" | "general">("vtu");
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [answerStyle, setAnswerStyle] = useState<"answer_key" | "step_by_step">("answer_key");
   const [branch, setBranch] = useState<"CSE" | "CSE-AIML">("CSE");
+  const [semester, setSemester] = useState<string>("5");
+  const [subjectCode, setSubjectCode] = useState<string>("BCS503");
   const [marks, setMarks] = useState<string>("auto");
+  const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<any>(null);
-  const [shown, setShown] = useState(1);
+  const [batchAnswers, setBatchAnswers] = useState<Array<{
+    id: string;
+    question: string;
+    status: "streaming" | "done" | "error";
+    streamPreview?: string;
+    data?: any;
+    error?: string;
+  }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [activePdf, setActivePdf] = useState<ActivePdfContext | null>(null);
-  const conversationHistoryRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
-  const history = useAsync(() => tutor.history(), []);
+  const [selectedPdfs, setSelectedPdfs] = useState<Array<{ id: string; original_name: string; total_pages?: number | null }>>([]);
+  const [pdfOnly, setPdfOnly] = useState(true);
+  const [expandedCiteKey, setExpandedCiteKey] = useState<string | null>(null);
+  const [activePdf, setActivePdf] = useState<any>(null);
 
-  const onPdfAnalyzed = (data: any, uploadedFile: File, initialQuestion: string) => {
-    setActivePdf({
-      fileName: data.fileName || uploadedFile.name,
-      totalPages: data.totalPages || 1,
-      pages: Array.isArray(data.pages) ? data.pages : [],
-      isScanned: Boolean(data.isScanned),
-      file: uploadedFile,
+  // Separate conversation histories and IDs per mode
+  const vtuHistoryRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const generalHistoryRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const [vtuConvId, setVtuConvId] = useState<string | null>(null);
+  const [generalConvId, setGeneralConvId] = useState<string | null>(null);
+
+  const conversations = useAsync(() => tutor.conversations(), []);
+
+  // Reopen conversation from ?conv=<id> or prefill ?q=
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const convId = sp.get("conv");
+    const prefillQ = sp.get("q");
+    const prefillSubj = sp.get("subject");
+    if (prefillSubj) setSubjectCode(prefillSubj);
+    if (prefillQ) setQuestion(prefillQ);
+
+    if (convId) {
+      tutor.conversation(convId).then((conv) => {
+        if (!conv) return;
+        const convMode = conv.mode === "general" ? "general" : "vtu";
+        setMode(convMode);
+        if (conv.branch) setBranch(conv.branch);
+        if (conv.semester) setSemester(String(conv.semester));
+        if (conv.subject_code) setSubjectCode(conv.subject_code);
+        if (convMode === "vtu") setVtuConvId(conv.id);
+        else setGeneralConvId(conv.id);
+
+        const msgs = Array.isArray(conv.messages) ? conv.messages : [];
+        const lastAssistant = [...msgs].reverse().find((m: any) => m.role === "assistant" && m.answer);
+        if (lastAssistant) {
+          setQuestion(lastAssistant.question || conv.title);
+          setAnswer({ ...lastAssistant.answer, id: lastAssistant.id, question: lastAssistant.question || conv.title });
+        }
+      }).catch(() => {});
+    }
+  }, []);
+
+  const filteredSubjects = VTU_SUBJECTS.filter(
+    (s) => !semester || semester === "all" || String(s.semester) === semester
+  );
+  const subjectsToShow = filteredSubjects.length > 0 ? filteredSubjects : VTU_SUBJECTS;
+
+  const streamSingleAnswerKey = async (qText: string, idx: number) => {
+    const usePdfRag = selectedPdfs.length > 0 && pdfOnly;
+    const pdfIds = selectedPdfs.map((p) => p.id);
+    const cKey = usePdfRag
+      ? `pdf::${pdfIds.join(",")}::${marks}::${qText.toLowerCase()}`
+      : `${mode}::${marks}::${mode === "vtu" ? subjectCode : "GEN"}::${qText.toLowerCase()}`;
+    const cached = readClientCache(cKey);
+    if (cached) {
+      setBatchAnswers((prev) =>
+        prev.map((item, i) => (i === idx ? { ...item, status: "done", data: { ...cached, cached: true } } : item))
+      );
+      return cached;
+    }
+
+    const res = await fetch("/api/tutor/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        question: qText,
+        mode,
+        pdfOnly: usePdfRag,
+        pdfDocumentIds: usePdfRag ? pdfIds : undefined,
+        marks: marks !== "auto" ? Number(marks) : undefined,
+        subject_code: mode === "vtu" ? subjectCode : undefined,
+        branch: mode === "vtu" ? branch : undefined,
+        semester: mode === "vtu" ? Number(semester) || 5 : undefined,
+      }),
     });
 
-    const label = initialQuestion || `Full PDF Analysis: ${data.fileName || uploadedFile.name}`;
-    const mapped = mapPdfDataToAnswer(data, label);
-    conversationHistoryRef.current = [
-      { role: "user", content: label },
-      { role: "assistant", content: mapped.spoken_answer || data.summary || "" },
-    ];
-    setQuestion(initialQuestion);
-    setAnswer(mapped);
-    setShown(mapped.steps?.length || 1);
-    setTab("ask");
+    if (!res.ok || !res.body) {
+      const errJson = await res.json().catch(() => ({}));
+      throw new Error(errJson?.error || `Stream failed (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let preview = "";
+    let finalPayload: any = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() || "";
+
+      for (const evt of events) {
+        const line = evt.trim();
+        if (!line.startsWith("data:")) continue;
+        try {
+          const parsed = JSON.parse(line.slice(5).trim());
+          if (parsed.type === "delta" && parsed.text) {
+            preview += parsed.text;
+            setBatchAnswers((prev) =>
+              prev.map((item, i) => (i === idx ? { ...item, streamPreview: preview } : item))
+            );
+          } else if (parsed.type === "done") {
+            finalPayload = parsed;
+            writeClientCache(cKey, parsed);
+            setBatchAnswers((prev) =>
+              prev.map((item, i) => (i === idx ? { ...item, status: "done", data: parsed } : item))
+            );
+          } else if (parsed.type === "error") {
+            throw new Error(parsed.error || "Streaming error");
+          }
+        } catch (e: any) {
+          if (e?.message && !e.message.includes("JSON")) throw e;
+        }
+      }
+    }
+
+    return finalPayload;
   };
 
-  const ask = async (q?: string) => {
-    const text = (q !== undefined ? q : question).trim();
-    if (text.length < 3) {
-      setError("Write at least a few words so the question is clear.");
+  const ask = async (overrideQ?: string) => {
+    const rawText = (overrideQ !== undefined ? overrideQ : question).trim();
+    if (rawText.length < 3) {
+      setError("Please enter a clear question (at least 3 characters).");
       return;
     }
+
+    // Parallel Model Answer-Key Streaming (single OR multi-line questions)
+    if (!activePdf && answerStyle === "answer_key") {
+      const qList = rawText
+        .split(/\r?\n+/)
+        .map((s) => s.replace(/^\s*(?:Q?\d+[.):]\s*)/i, "").trim())
+        .filter((s) => s.length >= 3);
+
+      setBusy(true);
+      setError("");
+      setAnswer(null);
+      setBatchAnswers(
+        qList.map((qText, i) => ({
+          id: `batch-${Date.now()}-${i}`,
+          question: qText,
+          status: "streaming",
+          streamPreview: "",
+        }))
+      );
+
+      await Promise.allSettled(
+        qList.map((qText, idx) =>
+          streamSingleAnswerKey(qText, idx).catch((err: any) => {
+            setBatchAnswers((prev) =>
+              prev.map((item, i) =>
+                i === idx ? { ...item, status: "error", error: err?.message || "Failed to generate answer." } : item
+              )
+            );
+          })
+        )
+      );
+
+      conversations.reload();
+      setBusy(false);
+      setTab("ask");
+      return;
+    }
+
     setBusy(true);
     setError("");
+    setBatchAnswers([]);
     try {
       let a: any;
-
       if (activePdf) {
-        // Strictly answer from the entire uploaded PDF
-        let res: Response;
-        if (activePdf.isScanned || activePdf.pages.length === 0) {
-          const fd = new FormData();
-          fd.append("file", activePdf.file);
-          fd.append("question", text);
-          if (marks !== "auto") fd.append("marks", marks);
-          fd.append("conversation", JSON.stringify(conversationHistoryRef.current));
-          res = await fetch("/api/pdf/analyze", { method: "POST", body: fd });
-        } else {
-          res = await fetch("/api/pdf/analyze", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              fileName: activePdf.fileName,
-              totalPages: activePdf.totalPages,
-              pages: activePdf.pages,
-              question: text,
-              marks: marks === "auto" ? "auto" : Number(marks),
-              conversation: conversationHistoryRef.current,
-            }),
-          });
-        }
-
-        if (!res.ok) {
-          const errJson = await res.json().catch(() => ({}));
-          throw new Error(errJson.error || "Failed to answer from uploaded PDF.");
-        }
-        const json = await res.json();
-        a = mapPdfDataToAnswer(json.data || json, text);
-      } else {
-        a = await tutor.ask({
-          question: text,
-          marks: marks === "auto" ? undefined : Number(marks),
-          subject_code: subjectCode || undefined,
-          branch,
-          history: conversationHistoryRef.current,
+        const res = await fetch("/api/pdf/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fileName: activePdf.fileName,
+            totalPages: activePdf.totalPages,
+            pages: activePdf.pages,
+            question: rawText,
+            marks,
+          }),
         });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "PDF query failed.");
+        a = { ...(json.data || json), id: `pdf-${Date.now()}`, question: rawText, isUploadedPdf: true };
+      } else {
+        const currentHist = mode === "general" ? generalHistoryRef.current : vtuHistoryRef.current;
+        const convId = mode === "general" ? generalConvId : vtuConvId;
+        a = await tutor.ask({
+          question: rawText,
+          mode,
+          marks: mode === "vtu" && marks !== "auto" ? Number(marks) : undefined,
+          subject_code: mode === "vtu" ? subjectCode : undefined,
+          branch: mode === "vtu" ? branch : undefined,
+          semester: mode === "vtu" ? Number(semester) || 5 : undefined,
+          conversationId: convId,
+          history: currentHist,
+        });
+
+        const turnSummary = a.spoken_answer || a.response || "";
+        const nextHist = [
+          ...currentHist,
+          { role: "user" as const, content: rawText },
+          { role: "assistant" as const, content: turnSummary },
+        ].slice(-6);
+
+        if (mode === "general") {
+          generalHistoryRef.current = nextHist;
+          if (a.conversationId) setGeneralConvId(a.conversationId);
+        } else {
+          vtuHistoryRef.current = nextHist;
+          if (a.conversationId) setVtuConvId(a.conversationId);
+        }
+        conversations.reload();
       }
 
-      conversationHistoryRef.current = [
-        ...conversationHistoryRef.current,
-        { role: "user" as const, content: text },
-        { role: "assistant" as const, content: (a as any).spoken_answer || a.steps?.[0]?.body || "" },
-      ].slice(-6);
-
-      setQuestion(text);
+      setQuestion(rawText);
       setAnswer(a);
-      setShown(a.steps ? Math.max(1, a.steps.length) : 1);
       setTab("ask");
-      if (!activePdf) history.reload();
     } catch (err: any) {
-      setError(err.message);
+      setError(err.message || "Unable to generate answer.");
     } finally {
       setBusy(false);
     }
   };
 
-  const setSamplePrompt = (sampleText: string, sampleSubject: string, sampleMarks: string) => {
-    setQuestion(sampleText);
-    setSubjectCode(sampleSubject);
-    setMarks(sampleMarks);
-    ask(sampleText);
-  };
-
   return (
     <>
       <PageHeader
-        eyebrow="Student"
-        title="Ask, and see *how* the answer is *built.*"
-        lead="Answers arrive one step at a time. Grounded in VTU 2022 Scheme textbooks and syllabus with step-by-step reasoning."
+        eyebrow="Personal Teaching Engine"
+        title="AI *Tutor.*"
+        lead="Choose VTU Academic RAG Mode for syllabus-grounded engineering answers, or General AI Mode for coding, math, and everyday learning."
       />
+
       <div className="app-body">
         <Tabs
           idPrefix="tutor"
@@ -809,192 +804,452 @@ function TutorContent() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "ask", label: "Ask" },
+            { id: "ask", label: "Teach Step-by-Step" },
             { id: "pdf", label: "Upload PDF" },
             { id: "voice", label: "Voice" },
-            { id: "history", label: "History" },
+            { id: "history", label: "Saved Conversations" },
           ]}
         />
 
         <TabPanel idPrefix="tutor" id="ask" value={tab}>
-          {activePdf && (
-            <div style={{
-              maxWidth: "48rem",
-              marginBottom: "16px",
-              padding: "12px 16px",
-              background: "rgba(16, 185, 129, 0.08)",
-              border: "1px solid rgba(16, 185, 129, 0.35)",
-              borderRadius: "4px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-              flexWrap: "wrap",
-            }}>
-              <div style={{ fontSize: "12px", fontFamily: "var(--font-mono, monospace)", color: "#065f46" }}>
-                <strong>📄 PDF Mode Active:</strong> {activePdf.fileName} ({activePdf.totalPages} {activePdf.totalPages === 1 ? "page" : "pages"} loaded) — Answers are strictly grounded in this PDF.
+          {/* Animated Collapsible AI Tutor Options (All Sub-Options) */}
+          <div className="tutor-options-shell">
+            <button
+              type="button"
+              className={`tutor-options-toolbar${optionsOpen ? " is-collapsed-hidden" : ""}`}
+              onClick={() => setOptionsOpen(true)}
+              aria-expanded={optionsOpen}
+              aria-label="Open AI Tutor options"
+            >
+              <span className="tutor-opt-chip">
+                {mode === "vtu" ? <BookOpen size={13} aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
+                {mode === "vtu" ? "VTU" : "General"}
+              </span>
+              <span className="tutor-opt-chip">
+                <FileText size={13} aria-hidden="true" />
+                {answerStyle === "answer_key" ? "Answer Key" : "Step-by-Step"}
+              </span>
+              {mode === "vtu" && !activePdf && (
+                <>
+                  <span className="tutor-opt-chip">
+                    <GraduationCap size={13} aria-hidden="true" />
+                    {subjectCode}
+                  </span>
+                  <span className="tutor-opt-chip">
+                    <Award size={13} aria-hidden="true" />
+                    {marks === "auto" ? "Auto" : `${marks}M`}
+                  </span>
+                </>
+              )}
+              {selectedPdfs.length > 0 && (
+                <span className="tutor-opt-chip">
+                  <FileCheck size={13} aria-hidden="true" />
+                  {pdfOnly ? "PDF Only" : "PDF + VTU"}
+                </span>
+              )}
+              <SlidersHorizontal size={14} aria-hidden="true" style={{ marginLeft: 2, opacity: 0.85 }} />
+            </button>
+
+            <div className={`tutor-options-panel${optionsOpen ? " is-open" : ""}`}>
+              <div className="tutor-options-panel__inner">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <span className="caption" style={{ color: "var(--muted)", textTransform: "uppercase" }}>
+                    Tutor Options
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-text"
+                    onClick={() => setOptionsOpen(false)}
+                    style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
+                  >
+                    Collapse <ChevronUp size={13} aria-hidden="true" />
+                  </button>
+                </div>
+
+                {/* Dual-Mode & Format Switcher */}
+                <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
+                  <div className="seg" role="tablist" aria-label="AI Tutor Mode">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === "vtu"}
+                      aria-pressed={mode === "vtu"}
+                      onClick={() => {
+                        setMode("vtu");
+                        setOptionsOpen(false);
+                      }}
+                    >
+                      Mode 1: VTU Academic (RAG)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === "general"}
+                      aria-pressed={mode === "general"}
+                      onClick={() => {
+                        setMode("general");
+                        setOptionsOpen(false);
+                      }}
+                    >
+                      Mode 2: General AI (Groq)
+                    </button>
+                  </div>
+
+                  <div className="seg" role="tablist" aria-label="Answer Style">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={answerStyle === "answer_key"}
+                      aria-pressed={answerStyle === "answer_key"}
+                      onClick={() => {
+                        setAnswerStyle("answer_key");
+                        setOptionsOpen(false);
+                      }}
+                    >
+                      Model Answer Key (Streaming + SVG)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={answerStyle === "step_by_step"}
+                      aria-pressed={answerStyle === "step_by_step"}
+                      onClick={() => {
+                        setAnswerStyle("step_by_step");
+                        setOptionsOpen(false);
+                      }}
+                    >
+                      Step-by-Step Teacher
+                    </button>
+                  </div>
+                </div>
+
+                {/* VTU Subject & Syllabus Selection ONLY shown in VTU Mode */}
+                {mode === "vtu" && !activePdf && (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                      gap: 12,
+                      marginBottom: selectedPdfs.length > 0 ? 14 : 0,
+                    }}
+                  >
+                    <div className="field">
+                      <label htmlFor="vtu-branch">Branch</label>
+                      <select
+                        id="vtu-branch"
+                        value={branch}
+                        onChange={(e) => {
+                          setBranch(e.target.value as any);
+                          setOptionsOpen(false);
+                        }}
+                      >
+                        <option value="CSE">CSE</option>
+                        <option value="CSE-AIML">CSE (AIML)</option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="vtu-sem">Semester</label>
+                      <select
+                        id="vtu-sem"
+                        value={semester}
+                        onChange={(e) => {
+                          const nextSem = e.target.value;
+                          setSemester(nextSem);
+                          const firstMatch = VTU_SUBJECTS.find((s) => nextSem === "all" || String(s.semester) === nextSem);
+                          if (firstMatch) setSubjectCode(firstMatch.code);
+                          setOptionsOpen(false);
+                        }}
+                      >
+                        <option value="all">All Semesters</option>
+                        <option value="1">Semester 1</option>
+                        <option value="2">Semester 2</option>
+                        <option value="3">Semester 3</option>
+                        <option value="4">Semester 4</option>
+                        <option value="5">Semester 5</option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="vtu-subj">Subject</label>
+                      <select
+                        id="vtu-subj"
+                        value={subjectCode}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setSubjectCode(next);
+                          setSelectedPdfs((prev) => prev.filter((p: any) => !p.subject_code || p.subject_code === next));
+                          setOptionsOpen(false);
+                        }}
+                      >
+                        {subjectsToShow.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.code} · {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="vtu-marks">Marks Mode</label>
+                      <select
+                        id="vtu-marks"
+                        value={marks}
+                        onChange={(e) => {
+                          setMarks(e.target.value);
+                          setOptionsOpen(false);
+                        }}
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="2">2 Marks</option>
+                        <option value="5">5 Marks</option>
+                        <option value="6">6 Marks</option>
+                        <option value="8">8 Marks</option>
+                        <option value="10">10 Marks</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {selectedPdfs.length > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      background: "#E6F4FF",
+                      border: "1.5px solid #1B2A5C",
+                      borderRadius: 6,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ fontSize: 13 }}>
+                      <strong style={{ color: "#1B2A5C" }}>Active PDF(s):</strong>{" "}
+                      {selectedPdfs.map((p) => p.original_name).join(", ")}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <div className="seg" role="group" aria-label="PDF Answer Scope">
+                        <button
+                          type="button"
+                          aria-pressed={pdfOnly}
+                          onClick={() => {
+                            setPdfOnly(true);
+                            setOptionsOpen(false);
+                          }}
+                        >
+                          Answer from PDF only
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={!pdfOnly}
+                          onClick={() => {
+                            setPdfOnly(false);
+                            setOptionsOpen(false);
+                          }}
+                        >
+                          Answer normally
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-text"
+                        onClick={() => setTab("pdf")}
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-text"
+                        onClick={() => setSelectedPdfs([])}
+                      >
+                        Remove PDF
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                className="btn-text"
-                style={{ fontSize: "11px", color: "#991b1b", textDecoration: "underline" }}
-                onClick={() => {
-                  setActivePdf(null);
-                  conversationHistoryRef.current = [];
-                }}
-              >
+            </div>
+          </div>
+
+          {activePdf && (
+            <div
+              style={{
+                maxWidth: "52rem",
+                marginBottom: 16,
+                padding: "10px 14px",
+                background: "rgba(16, 185, 129, 0.08)",
+                border: "1px solid rgba(16, 185, 129, 0.35)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <span style={{ fontSize: 13 }}>
+                <strong>PDF Grounded Mode:</strong> {activePdf.fileName} ({activePdf.totalPages} pages)
+              </span>
+              <button type="button" className="btn-text" onClick={() => setActivePdf(null)}>
                 Clear PDF
               </button>
             </div>
           )}
+
           <form
             className="form"
-            style={{ maxWidth: "48rem" }}
+            style={{ maxWidth: "52rem" }}
             onSubmit={(e) => {
               e.preventDefault();
               ask();
             }}
           >
-            {/* VTU Subject and Marks Options */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px", marginBottom: "16px" }}>
-              <div className="field">
-                <label htmlFor="subject-select" style={{ fontSize: "11px", fontWeight: "bold", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                  VTU Subject
-                </label>
-                <select
-                  id="subject-select"
-                  value={subjectCode}
-                  onChange={(e) => setSubjectCode(e.target.value)}
-                  style={{
-                    padding: "8px 10px",
-                    background: "var(--surface)",
-                    border: "1px solid var(--rule)",
-                    borderRadius: "4px",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    width: "100%",
-                  }}
-                >
-                  <option value="">— All Subjects / Auto-Detect —</option>
-                  <option value="BMATS101">M1 — Mathematics-I (BMATS101)</option>
-                  <option value="BMATS201">M2 — Mathematics-II (BMATS201)</option>
-                  <option value="BCS301">M3 — Mathematics for CS (BCS301)</option>
-                  <option value="BCS405A">DMS — Discrete Mathematics (BCS405A)</option>
-                  <option value="BCS304">DSA — Data Structures (BCS304)</option>
-                  <option value="BCS502">CN — Computer Networks (BCS502)</option>
-                  <option value="BCS503">TOC — Theory of Computation (BCS503)</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="marks-select" style={{ fontSize: "11px", fontWeight: "bold", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                  VTU Exam Marks Mode
-                </label>
-                <select
-                  id="marks-select"
-                  value={marks}
-                  onChange={(e) => setMarks(e.target.value)}
-                  style={{
-                    padding: "8px 10px",
-                    background: "var(--surface)",
-                    border: "1px solid var(--rule)",
-                    borderRadius: "4px",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    width: "100%",
-                  }}
-                >
-                  <option value="auto">Auto (Infer from Question)</option>
-                  <option value="2">2 Marks (Definition / Formula)</option>
-                  <option value="5">5 Marks (Core Points / Steps)</option>
-                  <option value="6">6 Marks (Detailed Points / Formulas)</option>
-                  <option value="8">8 Marks (Detailed / Diagram)</option>
-                  <option value="10">10 Marks (Comprehensive / Derivation)</option>
-                </select>
-              </div>
-            </div>
 
             <div className="field" data-invalid={error ? "true" : "false"}>
-              <label htmlFor="q">Your question</label>
+              <label htmlFor="tutor-q">
+                {mode === "vtu" ? "Ask a VTU Syllabus Question" : "Ask Anything (Coding, Math, Concepts, Writing)"}
+              </label>
               <textarea
-                id="q"
+                id="tutor-q"
                 value={question}
-                maxLength={600}
-                placeholder="e.g. Convert regular expression (01 + 1)* to NFA using Thompson's construction for 8 marks."
                 onChange={(e) => setQuestion(e.target.value)}
+                placeholder={
+                  mode === "vtu"
+                    ? "e.g. Convert (01 + 1)* to NFA using Thompson's construction"
+                    : "e.g. Explain Binary Search step by step with a Python example"
+                }
               />
-              <span className="field__hint">
-                Type naturally. You can say &ldquo;Explain step by step&rdquo;, &ldquo;Make it shorter&rdquo;, or &ldquo;Give an 8 mark answer&rdquo;.
-              </span>
               {error && (
-                <span className="field__error" role="alert">
-                  {error}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
+                  <span className="field__error">{error}</span>
+                  <button type="button" className="btn-text" onClick={() => ask()} disabled={busy}>
+                    Retry
+                  </button>
+                </div>
               )}
             </div>
 
-            {/* Quick Sample VTU Exam Prompts */}
-            <div style={{ marginBottom: "16px" }}>
-              <div style={{ fontSize: "10px", fontFamily: "var(--font-mono, monospace)", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "6px" }}>
-                VTU Question Samples:
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                <button
-                  type="button"
-                  className="btn-text"
-                  style={{ fontSize: "11px", padding: "4px 8px", background: "var(--surface)", border: "1px solid var(--rule)", borderRadius: "3px" }}
-                  onClick={() => setSamplePrompt("Convert regular expression (01 + 1)* to NFA using Thompson's construction.", "BCS503", "8")}
-                >
-                  (01 + 1)* to NFA (8M)
-                </button>
-                <button
-                  type="button"
-                  className="btn-text"
-                  style={{ fontSize: "11px", padding: "4px 8px", background: "var(--surface)", border: "1px solid var(--rule)", borderRadius: "3px" }}
-                  onClick={() => setSamplePrompt("Explain Chomsky Normal Form (CNF) and write the conversion steps for 8 marks.", "BCS503", "8")}
-                >
-                  Chomsky Normal Form (8M)
-                </button>
-                <button
-                  type="button"
-                  className="btn-text"
-                  style={{ fontSize: "11px", padding: "4px 8px", background: "var(--surface)", border: "1px solid var(--rule)", borderRadius: "3px" }}
-                  onClick={() => setSamplePrompt("Explain the seven layers of OSI Reference Model with diagram for 8 marks.", "BCS502", "8")}
-                >
-                  OSI Model (8M)
-                </button>
-                <button
-                  type="button"
-                  className="btn-text"
-                  style={{ fontSize: "11px", padding: "4px 8px", background: "var(--surface)", border: "1px solid var(--rule)", borderRadius: "3px" }}
-                  onClick={() => setSamplePrompt("Find the eigenvalues and eigenvectors of a 3x3 matrix step by step.", "BMATS101", "8")}
-                >
-                  Eigenvalues 3x3 (8M)
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? "Working on it" : "Get a step by step answer"} <ArrowRight />
-              </button>
-            </div>
+            <button type="submit" className="btn btn--primary" disabled={busy}>
+              {busy ? "Preparing step-by-step lesson…" : "Start Step-by-Step Explanation"} <ArrowRight />
+            </button>
           </form>
-          {busy && <Loading label="Building your answer" />}
+
+          {busy && answerStyle === "step_by_step" && <Loading label="Building step-by-step lesson..." />}
+
+          {/* Streaming Parallel Model Answer Key Results */}
+          {batchAnswers.length > 0 && (
+            <div style={{ marginTop: 28, display: "grid", gap: 22, maxWidth: "56rem" }}>
+              {batchAnswers.some((b) => b.status === "done" && b.data?.answerKey?.total_marks > 0) && (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                  <span className="meta">
+                    Completed {batchAnswers.filter((b) => b.status === "done").length} of {batchAnswers.length} question(s)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={async () => {
+                      const { exportAnswerKeyPdf } = await import("@/components/Tutor/AnswerKeyPdfExporter");
+                      const ready = batchAnswers
+                        .filter((b) => b.status === "done" && b.data?.answerKey)
+                        .map((b) => ({ question: b.question, answerKey: b.data.answerKey }));
+                      exportAnswerKeyPdf(ready, "TUTO Model Answer Key");
+                    }}
+                  >
+                    Download Model Answer Key PDF (A4)
+                  </button>
+                </div>
+              )}
+
+              {batchAnswers.map((item) => (
+                <div key={item.id}>
+                  {item.status === "streaming" && (
+                    <div className="card" style={{ borderLeft: "4px solid #1B2A5C" }}>
+                      <p className="card__label">Streaming Answer Key...</p>
+                      <h3 style={{ margin: "0 0 8px", fontSize: 16, color: "#1B2A5C" }}>{item.question}</h3>
+                      <div className="state__bar" style={{ marginBottom: 10 }} />
+                      {item.streamPreview && (
+                        <p className="meta" style={{ fontFamily: "var(--font-mono-code), monospace", whiteSpace: "pre-wrap", maxHeight: 90, overflow: "hidden" }}>
+                          {item.streamPreview.slice(-260)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {item.status === "error" && (
+                    <ErrorState error={{ message: item.error }} onRetry={() => ask(item.question)} />
+                  )}
+                  {item.status === "done" && item.data?.answerKey && (
+                    <div>
+                      <AnswerKeyRenderer
+                        question={item.question}
+                        answerKey={item.data.answerKey}
+                        provider={item.data.provider}
+                        model={item.data.model}
+                        cached={item.data.cached}
+                        ttftMs={item.data.ttftMs}
+                        durationMs={item.data.durationMs}
+                      />
+                      {Array.isArray(item.data.citations) && item.data.citations.length > 0 && (
+                        <div style={{ marginTop: 8, padding: "10px 14px", background: "#F8FBFF", border: "1px solid var(--rule, #cfccc7)", borderRadius: 6 }}>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                            <span className="meta" style={{ fontWeight: 700 }}>Sources:</span>
+                            {item.data.citations.map((c: any, ci: number) => {
+                              const citeKey = `${item.id}-${ci}`;
+                              const open = expandedCiteKey === citeKey;
+                              return (
+                                <button
+                                  key={citeKey}
+                                  type="button"
+                                  className="btn-text"
+                                  style={{ fontSize: 12, padding: "2px 8px" }}
+                                  onClick={() => setExpandedCiteKey(open ? null : citeKey)}
+                                >
+                                  {c.document_name} [p. {c.page_number || 1}]
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {item.data.citations.map((c: any, ci: number) => {
+                            const citeKey = `${item.id}-${ci}`;
+                            if (expandedCiteKey !== citeKey || !c.excerpt) return null;
+                            return (
+                              <p key={`ex-${citeKey}`} className="meta" style={{ marginTop: 8, padding: "8px 10px", background: "#fff", borderLeft: "3px solid #00A3A3" }}>
+                                <strong>{c.document_name} (p. {c.page_number || 1}):</strong> &ldquo;{c.excerpt}&rdquo;
+                              </p>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           {answer && !busy && (
-            <div style={{ marginTop: 32 }}>
-              <AnswerView
-                key={answer.id}
+            <div style={{ marginTop: 28 }}>
+              <StepByStepAnswer
                 answer={answer}
-                shown={shown}
-                setShown={setShown}
+                onFollowUp={(fq) => ask(fq)}
+                onRegenerate={() => ask(answer.question)}
               />
             </div>
           )}
         </TabPanel>
 
         <TabPanel idPrefix="tutor" id="pdf" value={tab}>
-          <PdfUploadPanel onAnalyzed={onPdfAnalyzed} marks={marks} />
+          <PdfRagManager
+            subjectCode={subjectCode}
+            selectedIds={selectedPdfs.map((p) => p.id)}
+            onSelectionChange={(docs) => {
+              setSelectedPdfs(docs);
+              if (docs.length > 0) setPdfOnly(true);
+            }}
+            onAskReady={() => {
+              setAnswerStyle("answer_key");
+              setTab("ask");
+            }}
+          />
         </TabPanel>
 
         <TabPanel idPrefix="tutor" id="voice" value={tab}>
@@ -1002,32 +1257,27 @@ function TutorContent() {
         </TabPanel>
 
         <TabPanel idPrefix="tutor" id="history" value={tab}>
-          {history.loading && <Loading />}
-          {history.error && <ErrorState error={history.error} onRetry={history.reload} />}
-          {history.data && history.data.length === 0 && (
-            <Empty
-              title="No questions yet"
-              text="Questions you ask will appear here."
-            />
+          {conversations.loading && <Loading />}
+          {conversations.error && <ErrorState error={conversations.error} onRetry={conversations.reload} />}
+          {conversations.data && conversations.data.length === 0 && (
+            <Empty title="No saved conversations yet" text="Questions you ask in VTU or General mode are automatically saved here." />
           )}
-          {history.data && history.data.length > 0 && (
-            <ul className="list" style={{ maxWidth: "46rem" }}>
-              {history.data.map((d: any) => (
-                <li key={d.id} className="row" style={{ justifyContent: "space-between" }}>
+          {conversations.data && conversations.data.length > 0 && (
+            <ul className="list" style={{ maxWidth: "48rem" }}>
+              {conversations.data.map((c: any) => (
+                <li key={c.id} className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                   <div>
-                    <p>{d.question}</p>
-                    <p className="meta">{timeAgo(d.createdAt)}</p>
+                    <p style={{ margin: 0, fontWeight: 500 }}>{c.title}</p>
+                    <p className="meta">
+                      <span className="tag" style={{ marginRight: 6 }}>
+                        {c.mode === "general" ? "General AI" : `VTU · ${c.subject_code || "RAG"}`}
+                      </span>
+                      {timeAgo(c.updated_at)}
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-text"
-                    onClick={() => {
-                      setQuestion(d.question);
-                      setTab("ask");
-                    }}
-                  >
-                    Ask again
-                  </button>
+                  <Link href={`/app/tutor?conv=${c.id}`} className="btn-text">
+                    Reopen <ArrowRight size={12} />
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -1040,7 +1290,7 @@ function TutorContent() {
 
 export default function TutorPage() {
   return (
-    <RequireRole role="student">
+    <RequireRole>
       <TutorContent />
     </RequireRole>
   );

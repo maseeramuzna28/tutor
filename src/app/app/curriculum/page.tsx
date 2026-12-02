@@ -8,13 +8,14 @@ import Reveal from "@/components/ui/Reveal";
 import { Loading, ErrorState, Empty } from "@/components/ui/States";
 import { formatDate, timeAgo } from "@/utils/format";
 import RequireRole from "@/components/App/RequireRole";
+import FacultyResourceUpload from "@/components/App/FacultyResourceUpload";
 
 function CurriculumContent() {
   const list = useAsync(() => courses.list(), []);
   const updates = useAsync(() => curriculum.list(), []);
   const [v, setV] = useState({
     title: "",
-    course: "Data Structures",
+    course: "BMATS401",
     section: "A",
     effective: "",
     body: "",
@@ -119,7 +120,7 @@ function CurriculumContent() {
           </div>
           {ok && (
             <p className="notice notice--ok" role="status">
-              Update published. In this demo students are not notified.
+              Update published and students have been notified in real time.
             </p>
           )}
           {fail && <p className="notice notice--error" role="alert">{fail}</p>}
@@ -129,6 +130,8 @@ function CurriculumContent() {
             </button>
           </div>
         </form>
+
+        <FacultyResourceUpload />
 
         <section aria-labelledby="cu-list">
           <h2 id="cu-list" className="section-title" style={{ marginBottom: 16 }}>

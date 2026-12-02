@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import katex from "katex";
 import { StepItem } from "@/lib/types";
+import { normalizeSymbols } from "@/lib/symbols";
 
 interface MathStepRendererProps {
   steps: StepItem[];
@@ -22,7 +23,7 @@ function normalizeMathDelimiters(str: string): string {
 
 export function renderMathToHTML(str: string, forceBlock = false): string {
   if (!str) return "";
-  const trimmed = normalizeMathDelimiters(str);
+  const trimmed = normalizeSymbols(normalizeMathDelimiters(str));
 
   // If it's a code block
   if (/^```/i.test(trimmed) || /^(?:def |class |#include|public class|int |void )/m.test(trimmed)) {

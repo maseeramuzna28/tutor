@@ -335,7 +335,7 @@ Return ONLY a valid JSON object matching this exact schema:
 
   const ai = new GoogleGenAI({ apiKey });
   const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash';
 
   const { contextText, includedAllPages, pagesIncluded } = buildEntirePdfPromptContext(pages, goalQuestion);
 
@@ -370,7 +370,7 @@ Remember: Answer STRICTLY based on the uploaded PDF text above, and cite exact [
 
   let rawResponseText = '';
   let lastError: unknown = null;
-  const modelsToTry = primaryModel === fallbackModel ? [primaryModel] : [primaryModel, fallbackModel];
+  const modelsToTry = Array.from(new Set([primaryModel, fallbackModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite']));
 
   for (const modelName of modelsToTry) {
     try {

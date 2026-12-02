@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useRole, Role } from "@/context/RoleContext";
+import { useRole } from "@/context/RoleContext";
 import { notifications } from "@/services";
 import { DemoNote } from "../ui/States";
 import { Menu, Close } from "../Icons";
@@ -18,29 +18,29 @@ const GROUPS: Record<"student" | "faculty" | "shared", NavItem[]> = {
   student: [
     { to: "/app/dashboard", label: "Dashboard" },
     { to: "/app/tutor", label: "AI Tutor" },
-    { to: "/app/notebook", label: "Smart Notebook" },
-    { to: "/app/rush-hours", label: "Rush Hours (VTU PYQ)" },
+    { to: "/app/notebook", label: "My Notebook" },
+    { to: "/app/rush-hours", label: "RUSH HOURS" },
     { to: "/app/community", label: "Community" },
-    { to: "/app/projects", label: "College Projects" },
     { to: "/app/confusion", label: "Confusion Map" },
-    { to: "/app/concepts", label: "Concept Clusters" },
-    { to: "/app/lessons", label: "Micro Lessons" },
-    { to: "/app/rewards", label: "Points and Leaderboards" },
+    { to: "/app/lessons", label: "Concept Cluster & Lessons" },
+    { to: "/app/rewards", label: "Leaderboard" },
   ],
   faculty: [
     { to: "/app/faculty", label: "Faculty Dashboard" },
-    { to: "/app/outcomes", label: "Outcome Dashboard" },
-    { to: "/app/curriculum", label: "Curriculum Updates" },
+    { to: "/app/confusion", label: "Confusion Map" },
+    { to: "/app/rush-hours", label: "Important Questions & PYQs" },
+    { to: "/app/curriculum", label: "Topics & Resources" },
+    { to: "/app/community", label: "Community" },
+    { to: "/app/outcomes", label: "Outcome Analytics" },
   ],
   shared: [
     { to: "/app/notifications", label: "Notifications" },
-    { to: "/app/profile", label: "My Profile" },
-    { to: "/app/lectures", label: "Live Lectures", planned: true },
+    { to: "/app/profile", label: "My Profile & Settings" },
   ],
 };
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
-  const { role, setRole } = useRole();
+  const { role, user, authenticated, logout } = useRole();
   const router = useRouter();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -51,12 +51,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   useEffect(() => {
+    if (!authenticated) {
+      setUnread(0);
+      return;
+    }
     let alive = true;
     const load = () =>
       notifications
         .list(role)
         .then((list) => {
-          if (alive) setUnread(list.filter((n) => !n.read).length);
+          if (alive && Array.isArray(list)) setUnread(list.length);
         })
         .catch(() => {});
     load();
@@ -65,20 +69,27 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       alive = false;
       window.removeEventListener("tuto:notifications-changed", load);
     };
-  }, [role]);
+  }, [role, authenticated]);
 
-  const switchRole = (next: Role) => {
-    setRole(next);
-    router.push(next === "faculty" ? "/app/faculty" : "/app/dashboard");
+  const handleSignOut = async () => {
+    await logout();
+    router.push("/login");
   };
 
   const sections = [
     {
-      title: role === "faculty" ? "Faculty area" : "Student area",
+      title: role === "faculty" ? "Faculty Workspace" : "Student Workspace",
       items: GROUPS[role],
     },
-    { title: "Shared", items: GROUPS.shared },
+    { title: "Account", items: GROUPS.shared },
   ];
+
+  const initials = (user?.display_name || "T")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   return (
     <div className="app">
@@ -109,7 +120,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                       data-planned={item.planned ? "true" : "false"}
                     >
                       {item.label}
-                      {item.planned && <span className="side__tag">Planned</span>}
                     </Link>
                   </li>
                 );
@@ -131,31 +141,64 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             {open ? <Close /> : <Menu />}
           </button>
           <div className="topbar__right">
-            <span className="seg__label">Demo role</span>
-            <div className="seg" role="group" aria-label="Demo role">
-              <button
-                type="button"
-                aria-pressed={role === "student"}
-                onClick={() => switchRole("student")}
-              >
-                Student
-              </button>
-              <button
-                type="button"
-                aria-pressed={role === "faculty"}
-                onClick={() => switchRole("faculty")}
-              >
-                Faculty
-              </button>
-            </div>
             <Link href="/app/notifications" className="notif-link">
               Notifications
               {unread > 0 && (
-                <span className="count" aria-label={`${unread} unread`}>
+                <span className="count" aria-label={`${unread} notifications`}>
                   {unread}
                 </span>
               )}
             </Link>
+
+            {authenticated && user ? (
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                <Link
+                  href="/app/profile"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    textDecoration: "none",
+                    color: "inherit",
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: "50%",
+                      background: "var(--ink, #14100f)",
+                      color: "#fff",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: 11,
+                      fontFamily: "var(--font-mono, monospace)",
+                    }}
+                  >
+                    {initials}
+                  </span>
+                  <span>{user.display_name}</span>
+                  <span className="tag" style={{ textTransform: "uppercase" }}>
+                    {user.role}
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  className="btn-text"
+                  onClick={handleSignOut}
+                  style={{ fontSize: 12 }}
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <Link href="/login" className="btn btn--sm btn--primary">
+                Sign in
+              </Link>
+            )}
           </div>
         </div>
         <DemoNote />

@@ -9,7 +9,7 @@ import type { RetrievedChunk, RAGContext, VTUBranch } from '../types/rag';
 
 const RETRIEVAL_CANDIDATES_COUNT = 8; // retrieve top 8 candidate chunks
 const MAX_PROMPT_CHUNKS = 5;          // prune to top 4-5 best chunks for prompt context
-const MIN_SIMILARITY = 0.35;          // relevance threshold
+const MIN_SIMILARITY = 0.50;          // balanced threshold for 768-dim gemini-embedding-2
 
 export interface RetrievalOptions {
   branch: VTUBranch;
@@ -18,6 +18,7 @@ export interface RetrievalOptions {
   module_number?: number;
   match_count?: number;
   min_similarity?: number;
+  userId?: string;
 }
 
 /**
@@ -56,6 +57,11 @@ export function detectSubjectFromQuestion(question: string): { branch: VTUBranch
   // M3 (BCS301)
   if (/\b(fourier series|euler's formula|half range|harmonic analysis|z-transform|z transform|inverse z-transform|poisson distribution|binomial distribution|normal distribution)\b/i.test(q)) {
     return { branch: 'CSE', subject_code: 'BCS301' };
+  }
+
+  // M4 (BMATS401)
+  if (/\b(cauchy[\s-]riemann|analytic function|conformal mapping|bilinear transformation|laurent series|residue theorem|cauchy's integral|joint probability|markov chain|stochastic)\b/i.test(q)) {
+    return { branch: 'CSE', subject_code: 'BMATS401' };
   }
 
   // DMS (BCS405A)
@@ -138,6 +144,7 @@ export async function retrieveContext(
     module_number,
     match_count = RETRIEVAL_CANDIDATES_COUNT,
     min_similarity = MIN_SIMILARITY,
+    userId,
   } = options;
 
   // Infer module number from question text if not explicitly supplied (e.g. "Module 2 question")
@@ -157,52 +164,177 @@ export async function retrieveContext(
     return null;
   }
 
-  // 1. Embed the question using RETRIEVAL_QUERY task type (cached)
-  let queryEmbedding: number[];
-  try {
-    queryEmbedding = await embedQuery(question);
-  } catch (err) {
-    console.error('[RAG] Embedding failed:', err);
-    return null;
-  }
-
-  // 2. Call match_chunks RPC via service-role client
   const admin = createAdminClient();
+  let allRetrieved: RetrievedChunk[] = [];
 
-  const { data, error } = await admin.rpc('match_chunks', {
-    p_query_embedding: queryEmbedding,
-    p_subject_code: subject_code,
-    p_scheme: scheme,
-    p_module_number: targetModuleNumber ?? null,
-    p_match_count: match_count,
-    p_min_similarity: min_similarity,
-  });
+  // 1. Embed the question and run pgvector semantic search
+  try {
+    const queryEmbedding = await embedQuery(question);
+    const { data, error } = await admin.rpc('match_chunks', {
+      p_query_embedding: queryEmbedding,
+      p_subject_code: subject_code,
+      p_scheme: scheme,
+      p_module_number: targetModuleNumber ?? null,
+      p_match_count: match_count,
+      p_min_similarity: min_similarity,
+    });
 
-  if (error) {
-    console.error('[RAG] match_chunks RPC error:', error.message);
-    return null;
+    if (error) {
+      console.warn('[RAG] match_chunks RPC warning:', error.message);
+    } else if (Array.isArray(data)) {
+      allRetrieved = data.map((row: any) => ({
+        id: row.id,
+        document_id: row.document_id,
+        subject_code: row.subject_code,
+        content: row.content,
+        page_number: row.page_number ?? undefined,
+        module_number: row.module_number ?? undefined,
+        doc_type: row.doc_type,
+        original_name: row.original_name,
+        similarity: Number(row.similarity),
+      }));
+    }
+  } catch (err) {
+    console.warn('[RAG] Vector retrieval fallback to lexical search:', (err as Error)?.message || err);
   }
 
-  // 3. Map and prune to best 4-5 chunks for lean, high-relevance prompt context
-  const allRetrieved: RetrievedChunk[] = (data || []).map((row: any) => ({
-    id: row.id,
-    document_id: row.document_id,
-    subject_code: row.subject_code,
-    content: row.content,
-    page_number: row.page_number ?? undefined,
-    module_number: row.module_number ?? undefined,
-    doc_type: row.doc_type,
-    original_name: row.original_name,
-    similarity: Number(row.similarity),
-  }));
+  // 2. Hybrid keyword fallback if vector returned 0 matches for this subject
+  const keywords = question
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !['what', 'when', 'where', 'which', 'explain', 'define', 'marks', 'write', 'with', 'that', 'this', 'from', 'into'].includes(w));
 
-  // Sort descending by similarity and take top 5
+  if (allRetrieved.length === 0 && keywords.length > 0) {
+    let query = admin
+      .from('chunks')
+      .select('id, document_id, subject_code, content, page_number, module_number, doc_type, documents(original_name, status)')
+      .eq('subject_code', subject_code)
+      .eq('scheme', scheme)
+      .limit(25);
+    if (targetModuleNumber != null) {
+      query = query.eq('module_number', targetModuleNumber);
+    }
+    const { data: rows } = await query;
+    const minHitsRequired = keywords.length >= 2 ? 2 : 1;
+    for (const r of rows || []) {
+      const lower = String(r.content || '').toLowerCase();
+      const hits = keywords.filter((k) => lower.includes(k)).length;
+      if (hits >= minHitsRequired) {
+        allRetrieved.push({
+          id: r.id,
+          document_id: r.document_id,
+          subject_code: r.subject_code,
+          content: r.content,
+          page_number: r.page_number ?? undefined,
+          module_number: r.module_number ?? undefined,
+          doc_type: r.doc_type,
+          original_name: r.documents?.original_name || `${r.subject_code}_Syllabus`,
+          similarity: Math.min(0.95, 0.45 + hits * 0.14),
+        });
+      }
+    }
+  } else if (keywords.length > 0) {
+    // Hybrid re-rank: slight boost for exact keyword overlap on top of cosine similarity
+    allRetrieved = allRetrieved.map((chunk) => {
+      const lower = chunk.content.toLowerCase();
+      const overlap = keywords.filter((k) => lower.includes(k)).length / keywords.length;
+      return {
+        ...chunk,
+        similarity: Math.min(0.99, chunk.similarity + overlap * 0.1),
+      };
+    });
+  }
+
   const topChunks = allRetrieved
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, MAX_PROMPT_CHUNKS);
+    .filter((c) => c.similarity >= min_similarity)
+    .sort((a, b) => b.similarity - a.similarity);
+
+  // 3. Also include authenticated user's own uploaded PDFs strictly for THIS subject_code
+  if (userId) {
+    try {
+      const { data: userDocs } = await admin
+        .from('documents')
+        .select('id, original_name, subjects!inner(code)')
+        .eq('uploaded_by', userId)
+        .eq('scheme', 'user_pdf')
+        .eq('status', 'done')
+        .eq('subjects.code', subject_code);
+
+      if (userDocs && userDocs.length > 0) {
+        const userDocIds = userDocs.map((d: any) => d.id);
+        const nameMap = new Map<string, string>(userDocs.map((d: any) => [d.id, d.original_name]));
+        const { data: userRows } = await admin
+          .from('chunks')
+          .select('id, document_id, subject_code, content, page_number, module_number, doc_type, embedding')
+          .in('document_id', userDocIds)
+          .eq('subject_code', subject_code)
+          .limit(150);
+
+        if (userRows && userRows.length > 0) {
+          let qEmb: number[] | null = null;
+          try {
+            qEmb = await embedQuery(question);
+          } catch {
+            qEmb = null;
+          }
+          for (const r of userRows) {
+            const lower = String(r.content || '').toLowerCase();
+            const hits = keywords.filter((k) => lower.includes(k)).length;
+            const kwScore = keywords.length > 0 ? hits / keywords.length : 0;
+            let vecScore = 0;
+            if (qEmb && r.embedding) {
+              const embArr = Array.isArray(r.embedding)
+                ? r.embedding
+                : typeof r.embedding === 'string'
+                ? JSON.parse(r.embedding)
+                : null;
+              if (Array.isArray(embArr) && embArr.length === qEmb.length) {
+                let dot = 0, na = 0, nb = 0;
+                for (let i = 0; i < qEmb.length; i++) {
+                  dot += qEmb[i] * embArr[i];
+                  na += qEmb[i] * qEmb[i];
+                  nb += embArr[i] * embArr[i];
+                }
+                const denom = Math.sqrt(na) * Math.sqrt(nb);
+                vecScore = denom > 0 ? dot / denom : 0;
+              }
+            }
+            const sim = qEmb ? 0.78 * vecScore + 0.22 * kwScore : kwScore;
+            if (sim >= min_similarity || hits >= 2) {
+              topChunks.push({
+                id: r.id,
+                document_id: r.document_id,
+                subject_code,
+                content: r.content,
+                page_number: r.page_number ?? undefined,
+                module_number: r.module_number ?? undefined,
+                doc_type: r.doc_type,
+                original_name: nameMap.get(r.document_id) || 'Uploaded PDF',
+                similarity: Math.min(0.99, sim),
+              });
+            }
+          }
+        }
+      }
+    } catch (userErr) {
+      console.warn('[RAG] User PDF subject merge warning:', (userErr as Error)?.message || userErr);
+    }
+  }
+
+  // Deduplicate by normalized content prefix and keep top MAX_PROMPT_CHUNKS
+  const seen = new Set<string>();
+  const deduped: RetrievedChunk[] = [];
+  for (const c of topChunks.sort((a, b) => b.similarity - a.similarity)) {
+    const sig = c.content.trim().slice(0, 120).toLowerCase();
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    deduped.push(c);
+    if (deduped.length >= MAX_PROMPT_CHUNKS) break;
+  }
 
   return {
-    chunks: topChunks,
+    chunks: deduped,
     subject_code,
     branch,
     retrieved_at: new Date().toISOString(),

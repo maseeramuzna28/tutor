@@ -1,72 +1,53 @@
-// GET /api/rewards/leaderboard?scope=class|college&range=week|all
+// GET /api/rewards/leaderboard — Real Live Student Leaderboard from Supabase safe_leaderboard
 import { NextRequest } from 'next/server';
 import { apiError, apiSuccess } from '@/lib/errors';
-import { getAuthContext } from '@/lib/auth';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { requireRole } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
+  const gate = await requireRole(req);
+  if ('errorResponse' in gate) return gate.errorResponse;
+
   try {
     const { searchParams } = new URL(req.url);
-    const scope = (searchParams.get('scope') || 'class') as 'class' | 'college';
-    const range = (searchParams.get('range') || 'week') as 'week' | 'all';
-    const auth = await getAuthContext(req);
+    const scope = (searchParams.get('scope') || 'all') as 'college' | 'all' | 'class';
+    const admin = createAdminClient();
 
-    const baseData: Record<string, Record<string, [string, number][]>> = {
-      class: {
-        week: [
-          ['Demo Student A', 180],
-          ['Demo Student B', 150],
-          ['Demo Student C', 120],
-          ['Demo Student D', 90],
-          ['Demo Student E', 60],
-        ],
-        all: [
-          ['Demo Student A', 1240],
-          ['Demo Student B', 980],
-          ['Demo Student C', 760],
-          ['Demo Student D', 410],
-          ['Demo Student E', 300],
-        ],
-      },
-      college: {
-        week: [
-          ['Demo Student F', 260],
-          ['Demo Student A', 180],
-          ['Demo Student G', 170],
-          ['Demo Student B', 150],
-          ['Demo Student H', 140],
-        ],
-        all: [
-          ['Demo Student F', 2100],
-          ['Demo Student G', 1500],
-          ['Demo Student A', 1240],
-          ['Demo Student H', 1100],
-          ['Demo Student B', 980],
-        ],
-      },
-    };
+    let query = admin
+      .from('safe_leaderboard')
+      .select('rank, public_name, display_name, college, branch, semester, points, streak')
+      .order('points', { ascending: false })
+      .limit(50);
 
-    const myPoints = auth?.profile?.points ?? 240;
-    const userPoints = range === 'week' ? Math.min(myPoints, 130) : myPoints;
+    if (scope === 'college' && gate.auth.profile.college) {
+      query = query.eq('college', gate.auth.profile.college);
+    } else if (scope === 'class' && gate.auth.profile.branch) {
+      query = query.eq('branch', gate.auth.profile.branch).eq('semester', gate.auth.profile.semester || 5);
+    }
 
-    const list = baseData[scope]?.[range] || baseData.class.week;
-    const rows = list.map(([name, points]) => ({
-      name,
-      points,
-      you: false,
-    }));
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
 
-    rows.push({
-      name: auth?.profile?.display_name ? `${auth.profile.display_name} (You)` : 'You',
-      points: userPoints,
-      you: true,
+    // Never expose private student names or USNs on public rankings — show display name ONLY for current user, otherwise anonymous_alias / public_name
+    const ranked = (data || []).map((row: any, idx: number) => {
+      const isYou =
+        row.public_name === gate.auth.profile.anonymous_alias ||
+        row.display_name === gate.auth.profile.display_name;
+      return {
+        rank: idx + 1,
+        name: isYou ? `${row.display_name || row.public_name} (You)` : row.public_name,
+        alias: row.public_name,
+        college: row.college,
+        branch: row.branch,
+        semester: row.semester,
+        points: Number(row.points) || 0,
+        streak: Number(row.streak) || 0,
+        you: isYou,
+      };
     });
-
-    const ranked = rows
-      .sort((a, b) => b.points - a.points)
-      .map((r, i) => ({ ...r, rank: i + 1 }));
 
     return apiSuccess(ranked);
   } catch (err: any) {
-    return apiError(err?.message || 'Failed to fetch leaderboard.', 500);
+    return apiError(err?.message || 'Failed to fetch live leaderboard.', 500);
   }
 }

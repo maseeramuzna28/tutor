@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Validate subject_code if provided
-    const VALID_SUBJECT_CODES = ['BMATS101', 'BMATS201', 'BCS301', 'BCS405A', 'BCS304', 'BCS502', 'BCS503'];
+    const VALID_SUBJECT_CODES = ['BMATS101', 'BMATS201', 'BMATS401', 'BCS301', 'BCS405A', 'BCS304', 'BCS502', 'BCS503'];
     if (body.subject_code && !VALID_SUBJECT_CODES.includes(body.subject_code.toUpperCase())) {
       return apiError(`Invalid subject_code. Valid codes: ${VALID_SUBJECT_CODES.join(', ')}.`, 400);
     }

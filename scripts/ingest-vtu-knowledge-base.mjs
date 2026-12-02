@@ -82,6 +82,38 @@ Step 5: Break down productions with more than two variables using cascade variab
   },
   {
     subject_code: "BCS503",
+    original_name: "BCS503_VTU_2022_Syllabus.pdf",
+    doc_type: "syllabus",
+    module_number: null,
+    page_number: 1,
+    content: `VTU 2022 SCHEME SYLLABUS — THEORY OF COMPUTATION (BCS503, 5th Semester CSE)
+Module 1: Introduction to Finite Automata, Alphabets, Strings, Languages, DFA, NFA, Equivalence of DFA and NFA, Epsilon-NFA, Epsilon-closure.
+Module 2: Regular Expressions, Finite Automata and Regular Expressions, Thompson's Construction, Pumping Lemma for Regular Languages, Closure Properties, DFA Minimization.
+Module 3: Context-Free Grammars (CFG), Parse Trees, Ambiguity, Pushdown Automata (PDA), Languages of PDA, Equivalence of CFG and PDA, DPDA.
+Module 4: Properties of Context-Free Languages, Chomsky Normal Form (CNF), Greibach Normal Form (GNF), Pumping Lemma for Context-Free Languages, Closure and Decision Properties of CFLs.
+Module 5: Turing Machines (TM), Transition Diagrams, Multi-tape & Non-deterministic TMs, Recursive and Recursively Enumerable Languages, Halting Problem, Undecidability, Rice's Theorem.
+Recommended Textbooks: Hopcroft, Motwani, Ullman (Introduction to Automata Theory, Languages, and Computation); John C. Martin; Elaine Rich.`
+  },
+  {
+    subject_code: "BCS503",
+    original_name: "BCS503_Module4_Properties_of_CFL_and_PDA.pdf",
+    doc_type: "notes",
+    module_number: 4,
+    page_number: 27,
+    content: `MODULE 4: PUSHDOWN AUTOMATA (PDA) AND PUMPING LEMMA FOR CFLs
+Pushdown Automaton (PDA) is a 7-tuple M = (Q, Sigma, Gamma, delta, q0, Z0, F) where:
+- Q: finite set of states, Sigma: input alphabet, Gamma: stack alphabet, Z0 in Gamma: initial stack symbol, F: accepting states.
+- delta: Q x (Sigma union {epsilon}) x Gamma -> finite subsets of Q x Gamma*.
+- Acceptance: (1) By Final State L(M), (2) By Empty Stack N(M). Both are equivalent in expressive power to Context-Free Languages.
+Pumping Lemma for Context-Free Languages (CFLs):
+If L is a CFL, there exists a pumping length n >= 1 such that any string z in L with |z| >= n can be written as z = uvwxy where:
+1. |vwx| <= n
+2. |vx| >= 1 (both v and x cannot be empty simultaneously)
+3. For all i >= 0, u v^i w x^i y is in L.
+Used to prove languages like {a^n b^n c^n | n >= 0} and {ww | w in {0,1}*} are NOT context-free.`
+  },
+  {
+    subject_code: "BCS503",
     original_name: "BCS503_Module5_Turing_Machines.pdf",
     doc_type: "notes",
     module_number: 5,
@@ -104,6 +136,20 @@ The Halting Problem: Proved undecidable by Alan Turing using diagonalization.`
   // -------------------------------------------------------------
   {
     subject_code: "BCS502",
+    original_name: "BCS502_VTU_2022_Syllabus.pdf",
+    doc_type: "syllabus",
+    module_number: null,
+    page_number: 1,
+    content: `VTU 2022 SCHEME SYLLABUS — COMPUTER NETWORKS (BCS502, 5th Semester CSE)
+Module 1: Introduction & Physical Layer — Data Communications, Network Types, Protocol Layering, TCP/IP Suite, OSI 7-Layer Model, Guided and Unguided Transmission Media, Packet Switching.
+Module 2: Data Link Layer — Error Detection & Correction (Block Coding, CRC, Checksum), Data Link Control (Framing, Flow & Error Control, Stop-and-Wait, Go-Back-N, Selective Repeat), HDLC, PPP, MAC (Random Access CSMA/CD, CSMA/CA, Controlled Access).
+Module 3: Network Layer — Packet Switching, IPv4 & IPv6 Addressing, Subnetting, Routing Algorithms, Distance Vector Routing (RIP), Link State Routing (OSPF), Path Vector Routing (BGP), MOSPF.
+Module 4: Transport Layer — UDP, TCP Services & Segments, TCP 3-Way Handshake, Flow Control, Error Control, Congestion Control (Slow Start, Congestion Avoidance, Fast Retransmit, Fast Recovery), Leaky Bucket & Token Bucket.
+Module 5: Application Layer — Client-Server Paradigm, Peer-to-Peer Networks, HTTP, DNS, DHCP, SMTP, FTP, SSH.
+Recommended Textbook: Behrouz A. Forouzan, Data Communications and Networking (5th Ed.).`
+  },
+  {
+    subject_code: "BCS502",
     original_name: "BCS502_Module1_OSI_Model.pdf",
     doc_type: "notes",
     module_number: 1,
@@ -117,6 +163,46 @@ The ISO Open Systems Interconnection (OSI) Reference Model divides computer comm
 5. Session Layer: Establishes, manages, synchronizes, and terminates communication sessions between applications. Controls duplex dialogues.
 6. Presentation Layer: Handles data translation, character encoding (ASCII, Unicode), encryption/decryption (SSL/TLS), and compression.
 7. Application Layer: Provides user interfaces and network services. Protocols: HTTP, DNS, SMTP, FTP, DHCP, SSH. PDU: Data/Message.`
+  },
+  {
+    subject_code: "BCS502",
+    original_name: "BCS502_Module2_Data_Link_Layer.pdf",
+    doc_type: "notes",
+    module_number: 2,
+    page_number: 11,
+    content: `MODULE 2: DATA LINK LAYER — ERROR DETECTION, FLOW CONTROL & MAC
+Cyclic Redundancy Check (CRC): Error detection using polynomial division modulo-2. Sender appends r = degree(G(x)) zero bits to dataword, divides by generator polynomial G(x), and appends remainder (CRC) to form codeword. Receiver divides received codeword by G(x); non-zero remainder indicates error.
+Sliding Window Protocols:
+1. Stop-and-Wait ARQ: Sender transmits 1 frame and waits for ACK before sending next. Simple but low channel utilization for high bandwidth-delay products.
+2. Go-Back-N ARQ: Sender window size N <= 2^m - 1, receiver window size = 1. On error/timeout, sender retransmits the lost frame and all subsequent frames.
+3. Selective Repeat ARQ: Sender and receiver window size <= 2^(m-1). Only the damaged or lost frame is retransmitted; receiver buffers out-of-order frames.
+CSMA/CD (Carrier Sense Multiple Access with Collision Detection): Used in wired Ethernet (IEEE 802.3); stations listen before transmitting, detect collisions, send jam signal, and run binary exponential backoff.`
+  },
+  {
+    subject_code: "BCS502",
+    original_name: "BCS502_Module3_Network_Layer_Routing.pdf",
+    doc_type: "notes",
+    module_number: 3,
+    page_number: 15,
+    content: `MODULE 3: NETWORK LAYER — IPv4/IPv6 & ROUTING PROTOCOLS
+IPv4 Addressing & Subnetting: 32-bit addresses written in dotted-decimal (e.g. 192.168.1.0/24). CIDR (Classless Inter-Domain Routing) uses prefix length /n for subnet masks.
+IPv6: 128-bit address space written in 8 groups of 4 hex digits; simplified fixed 40-byte header for faster router forwarding.
+Unicast Routing Protocols:
+1. Distance Vector Routing (DVR / Bellman-Ford): Each router shares its routing table (distance vector) with immediate neighbors periodically. Used by RIP (Routing Information Protocol, hop-count metric, max 15 hops). Suffers from count-to-infinity problem.
+2. Link State Routing (LSR / Dijkstra's Shortest Path First): Each router floods Link State Packets (LSPs) to all routers to build a complete topology map, then runs Dijkstra's algorithm. Used by OSPF (Open Shortest Path First).
+3. Path Vector Routing: Used by BGP (Border Gateway Protocol) for inter-autonomous-system (inter-AS) routing, preventing loops via AS-path.`
+  },
+  {
+    subject_code: "BCS502",
+    original_name: "BCS502_Module5_Application_Layer.pdf",
+    doc_type: "notes",
+    module_number: 5,
+    page_number: 24,
+    content: `MODULE 5: APPLICATION LAYER PARADIGMS AND PROTOCOLS
+Client-Server vs Peer-to-Peer (P2P): Client-Server uses an always-on central server (e.g. HTTP web server), while P2P peers communicate directly without dedicated servers.
+Domain Name System (DNS): Hierarchical distributed database translating human-readable domain names to IP addresses over UDP/TCP port 53 (Root -> TLD -> Authoritative name servers).
+HTTP (HyperText Transfer Protocol): Stateless application protocol over TCP port 80 (HTTPS port 443) using request methods GET, POST, PUT, DELETE; persistent vs non-persistent connections.
+DHCP (Dynamic Host Configuration Protocol): Automatically assigns IPv4 address, subnet mask, default gateway, and DNS server using DORA (Discover, Offer, Request, Acknowledge).`
   },
   {
     subject_code: "BCS502",
@@ -142,6 +228,65 @@ Leaky Bucket vs Token Bucket:
   // -------------------------------------------------------------
   // BCS304: Data Structures and Applications
   // -------------------------------------------------------------
+  {
+    subject_code: "BCS304",
+    original_name: "BCS304_VTU_2022_Syllabus.pdf",
+    doc_type: "syllabus",
+    module_number: null,
+    page_number: 1,
+    content: `VTU 2022 SCHEME SYLLABUS — DATA STRUCTURES AND APPLICATIONS (BCS304, CSE)
+Module 1: Introduction, Pointers, Dynamic Memory Allocation (malloc, calloc, realloc, free), Arrays, Structures, Polynomials, Sparse Matrices, Strings & KMP Pattern Matching.
+Module 2: Stacks (Push/Pop, Infix to Postfix, Postfix Evaluation), Recursion (Tower of Hanoi, Ackermann's Function), Queues, Circular Queues, Deques, Priority Queues.
+Module 3: Linked Lists — Singly Linked Lists, Circular Linked Lists, Doubly Linked Lists, Polynomial Addition and Sparse Matrix Representation using Linked Lists.
+Module 4: Trees — Binary Trees, Inorder/Preorder/Postorder Traversals, Expression Trees, Binary Search Trees (BST), Threaded Binary Trees, AVL Trees and Rotations (LL, RR, LR, RL).
+Module 5: Graphs & Hashing — Graph Representations (Adjacency Matrix/List), BFS, DFS, Hash Tables, Collision Resolution (Linear Probing, Quadratic Probing, Double Hashing, Chaining).
+Recommended Textbook: Horowitz, Sahni, Anderson-Freed, Fundamentals of Data Structures in C.`
+  },
+  {
+    subject_code: "BCS304",
+    original_name: "BCS304_Module2_Infix_Postfix_and_Recursion.pdf",
+    doc_type: "notes",
+    module_number: 2,
+    page_number: 12,
+    content: `MODULE 2: STACK APPLICATIONS — INFIX TO POSTFIX & RECURSION
+Infix to Postfix Conversion using Stack:
+1. Scan infix expression from left to right.
+2. If operand, append to postfix output.
+3. If '(', push onto stack.
+4. If ')', pop and output until '(' is encountered.
+5. If operator, pop operators from stack with higher or equal precedence (for left-associative operators) and output them, then push current operator.
+6. After scanning, pop all remaining operators from stack.
+Postfix Evaluation: Scan left to right; push operands onto stack; on operator, pop top two operands (B = pop, A = pop), compute A op B, and push result.
+Recursion: Tower of Hanoi moves n disks in 2^n - 1 moves (T(n) = 2T(n-1) + 1).`
+  },
+  {
+    subject_code: "BCS304",
+    original_name: "BCS304_Module3_Linked_Lists.pdf",
+    doc_type: "notes",
+    module_number: 3,
+    page_number: 19,
+    content: `MODULE 3: LINKED LISTS (SINGLY, CIRCULAR, DOUBLY)
+Singly Linked List (SLL): Dynamic collection of nodes where each node contains data and a next pointer (struct Node { int data; struct Node *link; }). Supports O(1) insertion/deletion at front.
+Circular Singly Linked List: Last node's link points back to the first (or header) node instead of NULL, enabling continuous traversal and efficient queue/polynomial representation.
+Doubly Linked List (DLL): Each node has llink (previous), data, and rlink (next) pointers, allowing O(1) bidirectional traversal and deletion given a node pointer.`
+  },
+  {
+    subject_code: "BCS304",
+    original_name: "BCS304_Module5_Graphs_and_Hashing.pdf",
+    doc_type: "notes",
+    module_number: 5,
+    page_number: 34,
+    content: `MODULE 5: GRAPHS (BFS, DFS) AND HASHING
+Graph Traversals:
+- Breadth First Search (BFS): Uses a Queue (FIFO) to explore vertices level by level. Time complexity O(V + E) using adjacency list.
+- Depth First Search (DFS): Uses a Stack (or recursion) to explore as deep as possible before backtracking. Time complexity O(V + E).
+Hashing & Collision Resolution:
+Hash function h(k) = k mod m maps keys to table indices.
+Collision occurs when h(k1) = h(k2) for k1 != k2.
+Resolution Techniques:
+1. Open Addressing: Linear Probing h(k,i) = (h(k) + i) mod m (suffers from primary clustering); Quadratic Probing h(k,i) = (h(k) + c1*i + c2*i^2) mod m; Double Hashing h(k,i) = (h1(k) + i*h2(k)) mod m.
+2. Separate Chaining: Each bucket holds a linked list of colliding keys.`
+  },
   {
     subject_code: "BCS304",
     original_name: "BCS304_Module1_Stacks_and_Queues.pdf",

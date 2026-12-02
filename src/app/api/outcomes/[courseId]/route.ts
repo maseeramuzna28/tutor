@@ -1,45 +1,120 @@
-// GET /api/outcomes/[courseId]
+// GET /api/outcomes/[courseId] — Real subject outcome attainment derived from Confusion Map & Mock Test Attempts
 import { NextRequest } from 'next/server';
 import { apiError, apiSuccess } from '@/lib/errors';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireRole } from '@/lib/auth';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ courseId: string }> }
 ) {
+  const gate = await requireRole(req);
+  if ('errorResponse' in gate) return gate.errorResponse;
+
   try {
     const { courseId } = await params;
+    const code = decodeURIComponent(courseId).trim().toUpperCase();
     const admin = createAdminClient();
 
-    const { data: outcomes } = await admin
-      .from('outcomes')
-      .select('*')
-      .eq('courseId', courseId);
+    const [{ data: subject }, { data: confusionRows }, { data: testRows }] =
+      await Promise.all([
+        admin
+          .from('subjects')
+          .select('id, code, name, semester')
+          .ilike('code', code)
+          .maybeSingle(),
+        admin
+          .from('confusion_topics')
+          .select('id, topic_name, subject_code, module_number, is_completed')
+          .ilike('subject_code', code),
+        admin
+          .from('test_attempts')
+          .select('subject_code, module_number, percentage, created_at')
+          .ilike('subject_code', code),
+      ]);
 
-    const defaultOutcomes: Record<string, any[]> = {
-      cs201: [
-        { code: 'CO1', text: 'Analyse the time complexity of algorithms', target: 60, attainment: 68 },
-        { code: 'CO2', text: 'Implement linear and tree data structures', target: 60, attainment: 52 },
-        { code: 'CO3', text: 'Apply recursion to divide and conquer problems', target: 60, attainment: 47 },
-        { code: 'CO4', text: 'Select hash based structures for lookup problems', target: 60, attainment: 71 },
-      ],
-      cs204: [
-        { code: 'CO1', text: 'Design entity relationship models', target: 60, attainment: 74 },
-        { code: 'CO2', text: 'Write SQL queries across multiple tables', target: 60, attainment: 58 },
-        { code: 'CO3', text: 'Normalize relational schemas', target: 60, attainment: 49 },
-        { code: 'CO4', text: 'Reason about transactions and concurrency', target: 60, attainment: 55 },
-      ],
-      cs210: [
-        { code: 'CO1', text: 'Compare CPU scheduling algorithms', target: 60, attainment: 66 },
-        { code: 'CO2', text: 'Solve synchronization problems', target: 60, attainment: 46 },
-        { code: 'CO3', text: 'Explain memory management techniques', target: 60, attainment: 59 },
-        { code: 'CO4', text: 'Describe file system structures', target: 60, attainment: 72 },
-      ],
-    };
+    const topicIds = (confusionRows || []).map((t: any) => t.id);
+    const { data: voteRows } = topicIds.length > 0
+      ? await admin
+          .from('confusion_votes')
+          .select('topic_id, vote')
+          .in('topic_id', topicIds)
+      : { data: [] as any[] };
 
-    const result = outcomes && outcomes.length > 0 ? outcomes : (defaultOutcomes[courseId] || []);
-    return apiSuccess(result);
+    const votesByTopic = new Map<string, { understood: number; confused: number }>();
+    for (const v of voteRows || []) {
+      const cur = votesByTopic.get(v.topic_id) || { understood: 0, confused: 0 };
+      if (v.vote === 'understood') cur.understood += 1;
+      else if (v.vote === 'need_explanation') cur.confused += 1;
+      votesByTopic.set(v.topic_id, cur);
+    }
+
+    const outcomes: Array<{
+      code: string;
+      text: string;
+      target: number;
+      attainment: number;
+    }> = [];
+
+    for (let mod = 1; mod <= 5; mod++) {
+      const modTopics = (confusionRows || []).filter((t: any) => t.module_number === mod);
+      let understood = 0;
+      let confused = 0;
+      for (const t of modTopics) {
+        const stats = votesByTopic.get(t.id);
+        if (stats) {
+          understood += stats.understood;
+          confused += stats.confused;
+        }
+      }
+      const completedCount = modTopics.filter((t: any) => t.is_completed).length;
+      const totalVotes = understood + confused;
+
+      const testMatches = (testRows || []).filter(
+        (r: any) => r.module_number === mod || (r.module_number == null && mod === 1)
+      );
+      const testAvg =
+        testMatches.length > 0
+          ? Math.round(
+              testMatches.reduce((acc: number, r: any) => acc + Number(r.percentage || 0), 0) /
+                testMatches.length
+            )
+          : null;
+
+      let attainment = 0;
+      if (totalVotes > 0 && testAvg !== null) {
+        attainment = Math.round(((understood / totalVotes) * 100 + testAvg) / 2);
+      } else if (totalVotes > 0) {
+        attainment = Math.round((understood / totalVotes) * 100);
+      } else if (testAvg !== null) {
+        attainment = testAvg;
+      }
+
+      const topicNames = modTopics.map((t: any) => t.topic_name).slice(0, 3).join(', ');
+      const evidenceParts: string[] = [];
+      if (modTopics.length > 0) {
+        evidenceParts.push(
+          `${modTopics.length} topic(s) (${completedCount} completed), ${understood} understood / ${confused} need explanation`
+        );
+      }
+      if (testMatches.length > 0) {
+        evidenceParts.push(`${testMatches.length} mock test attempt(s), avg ${testAvg}%`);
+      }
+
+      outcomes.push({
+        code: `M${mod}`,
+        text: `${subject?.name || code} — Module ${mod}${topicNames ? `: ${topicNames}` : ''}${
+          evidenceParts.length > 0
+            ? ` [${evidenceParts.join('; ')}]`
+            : ' [No student votes or test attempts recorded yet]'
+        }`,
+        target: 60,
+        attainment,
+      });
+    }
+
+    return apiSuccess(outcomes);
   } catch (err: any) {
-    return apiError(err?.message || 'Failed to fetch course outcomes.', 500);
+    return apiError(err?.message || 'Failed to compute course outcomes.', 500);
   }
 }

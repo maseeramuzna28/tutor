@@ -1,930 +1,685 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import PageHeader from "@/components/ui/PageHeader";
+import Tabs, { TabPanel } from "@/components/ui/Tabs";
 import RequireRole from "@/components/App/RequireRole";
-import { ArrowRight, Check } from "@/components/Icons";
-import TutoLoader from "@/components/TutoLoader";
-import { MathBlock } from "@/components/ui/VisualFlowchart";
+import { useRole } from "@/context/RoleContext";
+import { Loading, ErrorState, Empty } from "@/components/ui/States";
+import { ArrowRight } from "@/components/Icons";
+import { timeAgo } from "@/utils/format";
 
-interface PYQQuestion {
-  id: string;
-  subjectCode: string;
-  subjectName: string;
-  module: number;
-  marks: number;
-  questionText: string;
-  frequency: number;
-  yearsAppeared: string[];
-  bloomsLevel: string;
-  topic: string;
-}
-
-const INITIAL_PYQ_DATA: PYQQuestion[] = [
-  {
-    id: "pyq-1",
-    subjectCode: "BCS503",
-    subjectName: "Theory of Computation",
-    module: 1,
-    marks: 8,
-    questionText: "Define Deterministic Finite Automata (DFA). Construct a DFA to accept strings over {0, 1} ending with '01'. Give transition table and state diagram.",
-    frequency: 4,
-    yearsAppeared: ["Dec 2023", "July 2023", "Jan 2022", "July 2021"],
-    bloomsLevel: "L3 Apply",
-    topic: "Finite Automata",
-  },
-  {
-    id: "pyq-2",
-    subjectCode: "BCS503",
-    subjectName: "Theory of Computation",
-    module: 1,
-    marks: 6,
-    questionText: "Convert the following NFA with epsilon transitions into an equivalent DFA using subset construction method.",
-    frequency: 3,
-    yearsAppeared: ["July 2023", "Dec 2022", "Feb 2021"],
-    bloomsLevel: "L3 Apply",
-    topic: "NFA to DFA Conversion",
-  },
-  {
-    id: "pyq-3",
-    subjectCode: "BCS503",
-    subjectName: "Theory of Computation",
-    module: 2,
-    marks: 8,
-    questionText: "State and prove the Pumping Lemma for Regular Languages. Prove that L = {0^n 1^n | n >= 0} is not regular.",
-    frequency: 5,
-    yearsAppeared: ["Dec 2023", "July 2023", "Dec 2022", "Jan 2021", "Dec 2019"],
-    bloomsLevel: "L4 Analyze",
-    topic: "Pumping Lemma",
-  },
-  {
-    id: "pyq-4",
-    subjectCode: "BCS503",
-    subjectName: "Theory of Computation",
-    module: 3,
-    marks: 10,
-    questionText: "What is an ambiguous grammar? Check whether the grammar E -> E + E | E * E | id is ambiguous. Remove ambiguity using operator precedence rules.",
-    frequency: 4,
-    yearsAppeared: ["Dec 2023", "July 2022", "Jan 2022", "July 2020"],
-    bloomsLevel: "L3 Apply",
-    topic: "Context-Free Grammars",
-  },
-  {
-    id: "pyq-5",
-    subjectCode: "BCS502",
-    subjectName: "Computer Networks",
-    module: 1,
-    marks: 8,
-    questionText: "Explain the OSI Reference Model with a neat diagram and state the primary functions of each of the seven layers.",
-    frequency: 5,
-    yearsAppeared: ["Dec 2023", "July 2023", "Jan 2022", "Dec 2021", "July 2020"],
-    bloomsLevel: "L2 Understand",
-    topic: "OSI 7-Layer Architecture",
-  },
-  {
-    id: "pyq-6",
-    subjectCode: "BCS502",
-    subjectName: "Computer Networks",
-    module: 2,
-    marks: 6,
-    questionText: "Differentiate between TCP and UDP protocols with comparison table covering reliability, header size, error checking, and use cases.",
-    frequency: 4,
-    yearsAppeared: ["Dec 2023", "July 2022", "Jan 2022", "July 2021"],
-    bloomsLevel: "L2 Understand",
-    topic: "Transport Layer Protocols",
-  },
-  {
-    id: "pyq-7",
-    subjectCode: "BCS501",
-    subjectName: "Software Engineering",
-    module: 1,
-    marks: 8,
-    questionText: "Compare the Waterfall Model and Agile Scrum methodology. Under what project conditions should each be adopted?",
-    frequency: 3,
-    yearsAppeared: ["Dec 2023", "July 2023", "Jan 2022"],
-    bloomsLevel: "L4 Analyze",
-    topic: "SDLC Methodologies",
-  },
-  {
-    id: "pyq-8",
-    subjectCode: "BCS301",
-    subjectName: "Mathematics for CSE",
-    module: 2,
-    marks: 8,
-    questionText: "Find all eigenvalues and corresponding eigenvectors for the matrix A = [[3, 1, 4], [0, 2, 6], [0, 0, 5]]. Verify trace invariance.",
-    frequency: 4,
-    yearsAppeared: ["Dec 2023", "July 2023", "Jan 2022", "Dec 2021"],
-    bloomsLevel: "L3 Apply",
-    topic: "Eigenvalues & Diagonalization",
-  },
+const SUBJECT_OPTIONS = [
+  { code: "", label: "All Subjects" },
+  { code: "BMATS101", label: "BMATS101 · Engineering Mathematics M1" },
+  { code: "BMATS201", label: "BMATS201 · Engineering Mathematics M2" },
+  { code: "BCS301", label: "BCS301 · Engineering Mathematics M3" },
+  { code: "BMATS401", label: "BMATS401 · Engineering Mathematics M4" },
+  { code: "BCS304", label: "BCS304 · Data Structures & Algorithms" },
+  { code: "BCS405A", label: "BCS405A · Discrete Mathematical Structures" },
+  { code: "BCS502", label: "BCS502 · Computer Networks" },
+  { code: "BCS503", label: "BCS503 · Theory of Computation" },
 ];
 
-const REVISION_SUMMARIES: Record<string, Array<{ module: number; title: string; formulas: string[]; keyPoints: string[] }>> = {
-  BCS503: [
-    {
-      module: 1,
-      title: "Module 1: Finite Automata & Regular Expressions",
-      formulas: [
-        "DFA 5-Tuple: M = (Q, \\Sigma, \\delta, q_0, F)",
-        "\\delta: Q \\times \\Sigma \\to Q",
-        "Subset construction size: |Q_{DFA}| \\le 2^{|Q_{NFA}|}",
-      ],
-      keyPoints: [
-        "A DFA has exactly one deterministic transition per symbol for every state.",
-        "NFA with epsilon transitions can jump states without consuming any input character.",
-        "Dead state must be explicitly shown for trap transitions in full-mark VTU questions.",
-      ],
-    },
-    {
-      module: 2,
-      title: "Module 2: Regular Properties & Pumping Lemma",
-      formulas: [
-        "\\forall w \\in L, |w| \\ge p \\implies w = xyz",
-        "|y| > 0, \\quad |xy| \\le p",
-        "\\forall i \\ge 0, \\quad x y^i z \\in L",
-      ],
-      keyPoints: [
-        "Always pick a suitable string w with length at least p expressed in terms of p.",
-        "Show pumping lemma violation by finding at least one power of i that takes string outside L.",
-        "Homomorphism and inverse homomorphism preserve regularity.",
-      ],
-    },
-    {
-      module: 3,
-      title: "Module 3: Context-Free Grammars & Pushdown Automata",
-      formulas: [
-        "CFG 4-Tuple: G = (V, T, P, S)",
-        "PDA 7-Tuple: M = (Q, \\Sigma, \\Gamma, \\delta, q_0, Z_0, F)",
-      ],
-      keyPoints: [
-        "A grammar is ambiguous if there exists a word w with two or more distinct leftmost derivation trees.",
-        "PDAs use an auxiliary stack memory to match matching symbol counts such as a^n b^n.",
-      ],
-    },
-  ],
-  BCS502: [
-    {
-      module: 1,
-      title: "Module 1: Computer Networks & Physical Layer",
-      formulas: [
-        "Nyquist Bit Rate = 2B \\log_2(V)",
-        "Shannon Capacity C = B \\log_2(1 + SNR)",
-      ],
-      keyPoints: [
-        "Physical layer transmits raw unstructured bit streams across physical mediums.",
-        "Data Link layer provides node-to-node framing, flow control, and error correction (CRC).",
-        "Network layer is responsible for logical IP addressing and host-to-host packet routing.",
-      ],
-    },
-    {
-      module: 2,
-      title: "Module 2: Transport Layer (TCP / UDP)",
-      formulas: [
-        "Throughput = \\frac{\\text{Window Size} \\times MSS}{RTT}",
-      ],
-      keyPoints: [
-        "TCP uses a 3-Way Handshake (SYN, SYN-ACK, ACK) for reliable connection setup.",
-        "Sliding Window protocol prevents receiver buffer overflow.",
-        "UDP is connectionless and low-overhead, ideal for real-time video and DNS.",
-      ],
-    },
-  ],
-};
+function RushHoursContent() {
+  const { role } = useRole();
+  const isFaculty = role === "faculty";
 
-export default function RushHoursPage() {
-  const [activeTab, setActiveTab] = useState<"pyq" | "revision" | "test" | "upload">("pyq");
-  const [selectedSubject, setSelectedSubject] = useState<string>("BCS503");
-  const [selectedModule, setSelectedModule] = useState<number | "all">("all");
-  const [selectedMarks, setSelectedMarks] = useState<number | "all">("all");
-  const [questions, setQuestions] = useState<PYQQuestion[]>(INITIAL_PYQ_DATA);
-  const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
+  const [tab, setTab] = useState<"pyq" | "most_appeared" | "faculty_important" | "mock_test">("pyq");
+  const [subject, setSubject] = useState("");
+  const [semester, setSemester] = useState("all");
+  const [moduleNum, setModuleNum] = useState("all");
+  const [examYear, setExamYear] = useState("all");
 
-  // Test Mode States
-  const [testQuestion, setTestQuestion] = useState<PYQQuestion>(INITIAL_PYQ_DATA[0]);
-  const [studentAnswerText, setStudentAnswerText] = useState<string>("");
-  const [isGrading, setIsGrading] = useState<boolean>(false);
-  const [rubricResult, setRubricResult] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [data, setData] = useState<{
+    pyqs: any[];
+    mostAppeared: any[];
+    facultyImportantQuestions: any[];
+    papers: any[];
+  }>({ pyqs: [], mostAppeared: [], facultyImportantQuestions: [], papers: [] });
 
-  // Upload Paper States
-  const [isUploadingPaper, setIsUploadingPaper] = useState<boolean>(false);
-  const [uploadNotice, setUploadNotice] = useState<string>("");
+  // Faculty Important Question Form
+  const [impSubj, setImpSubj] = useState("BCS503");
+  const [impSem, setImpSem] = useState("5");
+  const [impMod, setImpMod] = useState("1");
+  const [impQuestion, setImpQuestion] = useState("");
+  const [impExplanation, setImpExplanation] = useState("");
+  const [impBusy, setImpBusy] = useState(false);
 
-  const filteredQuestions = questions.filter((q) => {
-    if (selectedSubject && q.subjectCode !== selectedSubject) return false;
-    if (selectedModule !== "all" && q.module !== selectedModule) return false;
-    if (selectedMarks !== "all" && q.marks !== selectedMarks) return false;
-    return true;
-  });
+  // Faculty PYQ Upload
+  const [pyqFile, setPyqFile] = useState<File | null>(null);
+  const [pyqYear, setPyqYear] = useState("Dec 2024");
+  const [pyqSubj, setPyqSubj] = useState("BCS503");
+  const [pyqUploadBusy, setPyqUploadBusy] = useState(false);
+  const [pyqMsg, setPyqMsg] = useState("");
 
-  const pinQuestionToNotebook = (q: PYQQuestion) => {
+  // Mock Test State
+  const [testSubj, setTestSubj] = useState("BCS503");
+  const [testMod, setTestMod] = useState("all");
+  const [testMode, setTestMode] = useState<"practice" | "timed">("practice");
+  const [testQuestions, setTestQuestions] = useState<any[]>([]);
+  const [attempts, setAttempts] = useState<any[]>([]);
+  const [testActive, setTestActive] = useState(false);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [testResult, setTestResult] = useState<any | null>(null);
+  const [testLoading, setTestLoading] = useState(false);
+
+  // Faculty Add MCQ Form
+  const [mcqText, setMcqText] = useState("");
+  const [mcqOpts, setMcqOpts] = useState(["", "", "", ""]);
+  const [mcqCorrect, setMcqCorrect] = useState(0);
+  const [mcqExp, setMcqExp] = useState("");
+  const [mcqBusy, setMcqBusy] = useState(false);
+
+  const loadRushHours = async () => {
+    setLoading(true);
+    setError("");
     try {
-      const stored = localStorage.getItem("tuto_notebook_pages_v1");
-      const currentPages = stored ? JSON.parse(stored) : [];
-      const newPage = {
-        id: `page-${Date.now()}`,
-        title: `PYQ [${q.subjectCode} M${q.module} - ${q.marks}M]: ${q.topic}`,
-        subject: q.subjectName,
-        updatedAt: "Just now",
-        content: `# VTU Examination Question (${q.marks} Marks)\n\n**Subject**: ${q.subjectCode} ${q.subjectName} | **Module**: ${q.module}\n**Appeared**: ${q.yearsAppeared.join(", ")} (${q.frequency}x)\n\n### Question:\n${q.questionText}\n\n## Solved Examination Answer Outline\n\n*Drafted from Rush Hours on ${new Date().toLocaleDateString()}*\n`,
-      };
-      localStorage.setItem("tuto_notebook_pages_v1", JSON.stringify([newPage, ...currentPages]));
-      setPinnedIds((prev) => new Set(prev).add(q.id));
-      setTimeout(() => {
-        setPinnedIds((prev) => {
-          const next = new Set(prev);
-          next.delete(q.id);
-          return next;
-        });
-      }, 3000);
-    } catch (e) {
-      console.error(e);
-    }
-  };
+      const qs = new URLSearchParams();
+      if (subject) qs.set("subject", subject);
+      if (semester !== "all") qs.set("semester", semester);
+      if (moduleNum !== "all") qs.set("module", moduleNum);
+      if (examYear !== "all") qs.set("year", examYear);
 
-  const handleGradeWithRubric = async () => {
-    if (!studentAnswerText.trim()) return;
-    setIsGrading(true);
-    setRubricResult(null);
-
-    try {
-      const res = await fetch("/api/rush-hours/grade", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: testQuestion.questionText,
-          studentAnswer: studentAnswerText,
-          subject: `${testQuestion.subjectCode} ${testQuestion.subjectName}`,
-          targetMarks: testQuestion.marks,
-          moduleNumber: testQuestion.module,
-        }),
-      });
-
-      if (!res.ok) throw new Error("Failed to evaluate answer.");
+      const res = await fetch(`/api/rush-hours?${qs.toString()}`, { credentials: "include" });
       const json = await res.json();
-      setRubricResult(json.data || json);
+      if (!res.ok) throw new Error(json.error || "Failed to load Rush Hours.");
+      setData(json.data || json);
     } catch (err: any) {
-      alert("Error grading answer: " + err.message);
+      setError(err.message || "Error loading data.");
     } finally {
-      setIsGrading(false);
+      setLoading(false);
     }
   };
 
-  const handleUploadPaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  useEffect(() => {
+    loadRushHours();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subject, semester, moduleNum, examYear]);
 
-    setIsUploadingPaper(true);
-    setUploadNotice(`Decomposing ${file.name} into VTU questions with Gemini…`);
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("subject", selectedSubject);
-
+  const loadAttemptsOnly = async () => {
     try {
-      const res = await fetch("/api/rush-hours/extract", {
-        method: "POST",
-        body: formData,
+      const res = await fetch(`/api/mock-tests?subject=${testSubj}&module=${testMod}`, { credentials: "include" });
+      if (res.ok) {
+        const json = await res.json();
+        const payload = json.data || json;
+        setAttempts(payload.attempts || []);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (tab === "mock_test") {
+      loadAttemptsOnly();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, testSubj]);
+
+  // Timer for timed mock tests
+  useEffect(() => {
+    if (!testActive || testMode !== "timed" || secondsLeft <= 0) return;
+    const t = setInterval(() => {
+      setSecondsLeft((s) => {
+        if (s <= 1) {
+          clearInterval(t);
+          submitMockTest();
+          return 0;
+        }
+        return s - 1;
       });
+    }, 1000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [testActive, testMode, secondsLeft]);
 
-      if (!res.ok) throw new Error("Failed to extract question paper.");
+  const startMockTest = async () => {
+    setTestLoading(true);
+    setTestResult(null);
+    setSelectedAnswers({});
+    setCurrentIdx(0);
+    try {
+      const res = await fetch(
+        `/api/mock-tests?subject=${encodeURIComponent(testSubj)}&module=${testMod}&randomize=true&limit=10`,
+        { credentials: "include" }
+      );
       const json = await res.json();
-      const data = json.data || json;
-
-      if (Array.isArray(data.questions) && data.questions.length > 0) {
-        const newQs: PYQQuestion[] = data.questions.map((item: any, i: number) => ({
-          id: `upload-${Date.now()}-${i}`,
-          subjectCode: data.subjectCode || selectedSubject,
-          subjectName: data.subjectName || "VTU Examination",
-          module: item.module || 1,
-          marks: item.marks || 8,
-          questionText: item.questionText || item.text,
-          frequency: item.frequencyCount || 1,
-          yearsAppeared: item.yearsAppeared || [data.examSession || "Uploaded Session"],
-          bloomsLevel: item.bloomsLevel || "L3 Apply",
-          topic: item.questionNumber || "Past Paper Question",
-        }));
-
-        setQuestions((prev) => [...newQs, ...prev]);
-        setUploadNotice(`Successfully imported ${newQs.length} questions from ${file.name}!`);
-        setTimeout(() => setUploadNotice(""), 4500);
-      } else {
-        setUploadNotice("Paper parsed, but no structured questions found.");
-        setTimeout(() => setUploadNotice(""), 4000);
+      if (!res.ok) throw new Error(json.error || "Failed to load questions.");
+      const payload = json.data || json;
+      setTestQuestions(payload.questions || []);
+      setAttempts(payload.attempts || []);
+      if ((payload.questions || []).length > 0) {
+        setTestActive(true);
+        setSecondsLeft(testMode === "timed" ? payload.questions.length * 60 : 0);
       }
     } catch (err: any) {
-      setUploadNotice("Error: " + err.message);
-      setTimeout(() => setUploadNotice(""), 4000);
+      setError(err.message);
     } finally {
-      setIsUploadingPaper(false);
+      setTestLoading(false);
     }
   };
 
+  const submitMockTest = async () => {
+    if (testQuestions.length === 0) return;
+    setTestLoading(true);
+    setTestActive(false);
+    try {
+      const answers = testQuestions.map((q) => ({
+        questionId: q.id,
+        selectedIndex: selectedAnswers[q.id] ?? -1,
+      }));
+      const res = await fetch("/api/mock-tests/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          subject_code: testSubj || "VTU",
+          module_number: testMod === "all" ? null : Number(testMod),
+          mode: testMode,
+          answers,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to submit mock test.");
+      setTestResult(json.data || json);
+      loadAttemptsOnly();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("tuto:notifications-changed"));
+      }
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setTestLoading(false);
+    }
+  };
+
+  const publishImportantQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (impQuestion.trim().length < 10) return;
+    setImpBusy(true);
+    try {
+      const res = await fetch("/api/rush-hours", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          subject_code: impSubj,
+          semester: Number(impSem),
+          module_number: Number(impMod),
+          question_text: impQuestion.trim(),
+          explanation: impExplanation.trim() || null,
+          is_published: true,
+        }),
+      });
+      if (!res.ok) {
+        const j = await res.json();
+        throw new Error(j.error || "Failed to publish.");
+      }
+      setImpQuestion("");
+      setImpExplanation("");
+      loadRushHours();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setImpBusy(false);
+    }
+  };
+
+  const deleteImportantQuestion = async (id: string) => {
+    await fetch(`/api/rush-hours/important/${id}`, { method: "DELETE", credentials: "include" });
+    loadRushHours();
+  };
+
+  const handleUploadPyqPaper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pyqFile) return;
+    setPyqUploadBusy(true);
+    setPyqMsg("");
+    try {
+      const fd = new FormData();
+      fd.append("file", pyqFile);
+      fd.append("subject", pyqSubj);
+      fd.append("exam_year", pyqYear);
+      const res = await fetch("/api/rush-hours/extract", { method: "POST", body: fd, credentials: "include" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Upload failed.");
+      const payload = json.data || json;
+      setPyqMsg(`Imported ${payload.importedCount} questions from ${pyqFile.name}.`);
+      setPyqFile(null);
+      loadRushHours();
+    } catch (err: any) {
+      setPyqMsg(err.message);
+    } finally {
+      setPyqUploadBusy(false);
+    }
+  };
+
+  const handleAddMcq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mcqText.trim().length < 8 || mcqOpts.some((o) => !o.trim())) return;
+    setMcqBusy(true);
+    try {
+      const res = await fetch("/api/mock-tests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          subject_code: testSubj || "BCS503",
+          module_number: testMod === "all" ? 1 : Number(testMod),
+          question_text: mcqText.trim(),
+          options: mcqOpts.map((o) => o.trim()),
+          correct_index: mcqCorrect,
+          explanation: mcqExp.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const j = await res.json();
+        throw new Error(j.error || "Failed to add MCQ.");
+      }
+      setMcqText("");
+      setMcqOpts(["", "", "", ""]);
+      setMcqExp("");
+      startMockTest();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setMcqBusy(false);
+    }
+  };
+
+  const activeMcq = testQuestions[currentIdx];
+
   return (
-    <RequireRole role="student">
+    <>
       <PageHeader
-        eyebrow="VTU 2022 Scheme Examination Prep"
-        title="Rush *Hours.*"
-        lead="High-frequency past university questions, last-minute module cheat sheets, and timed practice tests with automated AI rubric grading."
+        eyebrow="VTU Examination Preparation"
+        title="RUSH *HOURS.*"
+        lead="Previous year questions, most frequent topics, faculty-important questions, and timed MCQ mock tests."
       />
 
-      <div className="app-body" style={{ maxWidth: "1280px", margin: "0 auto" }}>
-        {/* Navigation Tabs Bar */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "12px",
-            borderBottom: "1px solid var(--rule, #cfccc7)",
-            paddingBottom: "12px",
-            marginBottom: "24px",
-            flexWrap: "wrap",
-          }}
-        >
-          {[
-            { id: "pyq", label: "🔥 PYQ Question Bank & Frequency" },
-            { id: "revision", label: "⚡ Exam Night Revision Sheets" },
-            { id: "test", label: "✍️ Smart Practice Test & AI Grader" },
-            { id: "upload", label: "📥 Upload Past Exam Paper" },
-          ].map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id as any)}
-                style={{
-                  padding: "8px 16px",
-                  fontSize: "12px",
-                  fontFamily: "var(--font-mono, monospace)",
-                  fontWeight: isActive ? "bold" : "normal",
-                  background: isActive ? "var(--ink, #14100f)" : "transparent",
-                  color: isActive ? "#ffffff" : "var(--muted, #665d5a)",
-                  border: isActive ? "1px solid var(--ink, #14100f)" : "1px solid var(--rule, #cfccc7)",
-                  borderRadius: "2px",
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+      <div className="app-body" style={{ maxWidth: 1120, margin: "0 auto" }}>
+        <Tabs
+          idPrefix="rh"
+          label="RUSH HOURS sub-features"
+          value={tab}
+          onChange={(v) => setTab(v as any)}
+          tabs={[
+            { id: "pyq", label: "PYQ" },
+            { id: "most_appeared", label: "Most Frequent" },
+            { id: "faculty_important", label: "Faculty Important" },
+            { id: "mock_test", label: "Mock Tests" },
+          ]}
+        />
 
-        {/* TAB 1: PYQ Question Bank */}
-        {activeTab === "pyq" && (
-          <div>
-            {/* Filter Row */}
-            <div
-              style={{
-                display: "flex",
-                gap: "16px",
-                flexWrap: "wrap",
-                alignItems: "center",
-                padding: "16px",
-                background: "var(--surface, #fcfcfb)",
-                border: "1px solid var(--rule, #cfccc7)",
-                borderRadius: "4px",
-                marginBottom: "20px",
-              }}
-            >
-              <div>
-                <label style={{ display: "block", fontSize: "10px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", marginBottom: "4px" }}>
-                  SUBJECT
-                </label>
-                <select
-                  value={selectedSubject}
-                  onChange={(e) => setSelectedSubject(e.target.value)}
-                  style={{
-                    padding: "6px 12px",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    border: "1px solid var(--rule, #cfccc7)",
-                    background: "#fff",
-                  }}
-                >
-                  <option value="BCS503">BCS503: Theory of Computation</option>
-                  <option value="BCS502">BCS502: Computer Networks</option>
-                  <option value="BCS501">BCS501: Software Engineering</option>
-                  <option value="BCS301">BCS301: Mathematics for CSE</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "10px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", marginBottom: "4px" }}>
-                  MODULE
-                </label>
-                <select
-                  value={selectedModule}
-                  onChange={(e) => setSelectedModule(e.target.value === "all" ? "all" : Number(e.target.value))}
-                  style={{
-                    padding: "6px 12px",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    border: "1px solid var(--rule, #cfccc7)",
-                    background: "#fff",
-                  }}
-                >
-                  <option value="all">All Modules (1–5)</option>
-                  <option value={1}>Module 1</option>
-                  <option value={2}>Module 2</option>
-                  <option value={3}>Module 3</option>
-                  <option value={4}>Module 4</option>
-                  <option value={5}>Module 5</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "10px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", marginBottom: "4px" }}>
-                  MARKS SCHEME
-                </label>
-                <select
-                  value={selectedMarks}
-                  onChange={(e) => setSelectedMarks(e.target.value === "all" ? "all" : Number(e.target.value))}
-                  style={{
-                    padding: "6px 12px",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    border: "1px solid var(--rule, #cfccc7)",
-                    background: "#fff",
-                  }}
-                >
-                  <option value="all">All Marks Schemes</option>
-                  <option value={2}>2 Marks</option>
-                  <option value={5}>5 Marks</option>
-                  <option value={6}>6 Marks</option>
-                  <option value={8}>8 Marks</option>
-                  <option value={10}>10 Marks</option>
-                </select>
-              </div>
-
-              <div style={{ marginLeft: "auto", fontSize: "12px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)" }}>
-                Showing <strong>{filteredQuestions.length}</strong> high-frequency examination questions
-              </div>
-            </div>
-
-            {/* Questions Grid */}
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              {filteredQuestions.map((q) => {
-                const isPinned = pinnedIds.has(q.id);
-                return (
-                  <div
-                    key={q.id}
-                    style={{
-                      background: "#ffffff",
-                      border: "1px solid var(--rule, #cfccc7)",
-                      borderRadius: "4px",
-                      padding: "20px 24px",
-                      boxShadow: "0 2px 8px rgba(0,0,0,0.03)",
-                      transition: "border-color 0.2s ease",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", flexWrap: "wrap", gap: "8px" }}>
-                      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                        <span
-                          style={{
-                            background: "rgba(200, 16, 46, 0.08)",
-                            color: "var(--red, #c8102e)",
-                            fontFamily: "var(--font-mono, monospace)",
-                            fontSize: "11px",
-                            fontWeight: "bold",
-                            padding: "3px 8px",
-                            borderRadius: "2px",
-                            border: "1px solid rgba(200, 16, 46, 0.2)",
-                          }}
-                        >
-                          🔥 Appeared {q.frequency}x in VTU
-                        </span>
-                        <span style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)" }}>
-                          {q.subjectCode} • Module {q.module} • {q.marks} Marks
-                        </span>
-                        <span style={{ fontSize: "10px", fontFamily: "var(--font-mono, monospace)", background: "#f0f0ed", padding: "2px 6px", borderRadius: "2px" }}>
-                          {q.bloomsLevel}
-                        </span>
-                      </div>
-
-                      <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)" }}>
-                        Exams: {q.yearsAppeared.join(", ")}
-                      </div>
-                    </div>
-
-                    <h3 style={{ fontSize: "15px", fontFamily: "var(--font-body, sans-serif)", fontWeight: 600, color: "var(--ink, #14100f)", lineHeight: 1.5, marginBottom: "16px" }}>
-                      {q.questionText}
-                    </h3>
-
-                    <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-                      <Link
-                        href={`/app/tutor?q=${encodeURIComponent(`For ${q.marks} marks in VTU ${q.subjectCode} Module ${q.module}: ${q.questionText}`)}&marks=${q.marks}&subject=${q.subjectCode}`}
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          background: "var(--ink, #14100f)",
-                          color: "#ffffff",
-                          fontSize: "12px",
-                          fontFamily: "var(--font-mono, monospace)",
-                          padding: "6px 14px",
-                          borderRadius: "2px",
-                          textDecoration: "none",
-                        }}
-                      >
-                        <span>Solve in AI Tutor ({q.marks}M Scheme)</span>
-                        <ArrowRight size={12} />
-                      </Link>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTestQuestion(q);
-                          setActiveTab("test");
-                        }}
-                        style={{
-                          padding: "6px 14px",
-                          fontSize: "12px",
-                          fontFamily: "var(--font-mono, monospace)",
-                          background: "transparent",
-                          border: "1px solid var(--rule, #cfccc7)",
-                          color: "var(--ink, #14100f)",
-                          cursor: "pointer",
-                          borderRadius: "2px",
-                        }}
-                      >
-                        Take Practice Test
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => pinQuestionToNotebook(q)}
-                        style={{
-                          padding: "6px 12px",
-                          fontSize: "11px",
-                          fontFamily: "var(--font-mono, monospace)",
-                          background: isPinned ? "#10b981" : "transparent",
-                          color: isPinned ? "#ffffff" : "var(--muted, #665d5a)",
-                          border: isPinned ? "1px solid #10b981" : "1px solid var(--rule, #cfccc7)",
-                          cursor: "pointer",
-                          borderRadius: "2px",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        {isPinned ? "✓ Pinned to Notebook" : "+ Pin to Notebook"}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: Exam Night Revision */}
-        {activeTab === "revision" && (
-          <div>
-            <div style={{ marginBottom: "20px" }}>
-              <select
-                value={selectedSubject}
-                onChange={(e) => setSelectedSubject(e.target.value)}
-                style={{
-                  padding: "8px 14px",
-                  fontSize: "13px",
-                  fontFamily: "var(--font-mono, monospace)",
-                  border: "1px solid var(--rule, #cfccc7)",
-                  background: "#fff",
-                }}
-              >
-                <option value="BCS503">BCS503: Theory of Computation</option>
-                <option value="BCS502">BCS502: Computer Networks</option>
-              </select>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "20px" }}>
-              {(REVISION_SUMMARIES[selectedSubject] || REVISION_SUMMARIES["BCS503"]).map((mod) => (
-                <div
-                  key={mod.module}
-                  style={{
-                    background: "#ffffff",
-                    border: "1px solid var(--rule, #cfccc7)",
-                    borderRadius: "4px",
-                    padding: "20px",
-                    boxShadow: "0 2px 8px rgba(0,0,0,0.03)",
-                  }}
-                >
-                  <h3 style={{ fontSize: "14px", fontFamily: "var(--font-mono, monospace)", textTransform: "uppercase", color: "var(--red, #c8102e)", fontWeight: "bold", marginBottom: "12px" }}>
-                    {mod.title}
-                  </h3>
-
-                  <div style={{ marginBottom: "16px" }}>
-                    <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", textTransform: "uppercase", marginBottom: "6px" }}>
-                      High-Yield Formulas & Mathematical Invariants:
-                    </div>
-                    {mod.formulas.map((f, i) => (
-                      <div key={i} style={{ marginBottom: "8px" }}>
-                        <MathBlock formula={f} />
-                      </div>
-                    ))}
-                  </div>
-
-                  <div>
-                    <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", textTransform: "uppercase", marginBottom: "6px" }}>
-                      Key Exam Takeaways:
-                    </div>
-                    <ul style={{ paddingLeft: "18px", margin: 0, fontSize: "12px", color: "var(--ink, #14100f)", lineHeight: 1.6 }}>
-                      {mod.keyPoints.map((pt, i) => (
-                        <li key={i}>{pt}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
+        {/* Shared Filter Bar for Layers 1-3 */}
+        {tab !== "mock_test" && (
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
+            <select value={subject} onChange={(e) => setSubject(e.target.value)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+              {SUBJECT_OPTIONS.map((s) => (
+                <option key={s.code} value={s.code}>{s.label}</option>
               ))}
-            </div>
+            </select>
+            <select value={semester} onChange={(e) => setSemester(e.target.value)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+              <option value="all">All Semesters</option>
+              {[1, 2, 3, 4, 5].map((s) => (
+                <option key={s} value={String(s)}>Semester {s}</option>
+              ))}
+            </select>
+            <select value={moduleNum} onChange={(e) => setModuleNum(e.target.value)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+              <option value="all">All Modules (1–5)</option>
+              {[1, 2, 3, 4, 5].map((m) => (
+                <option key={m} value={String(m)}>Module {m}</option>
+              ))}
+            </select>
+            <select value={examYear} onChange={(e) => setExamYear(e.target.value)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+              <option value="all">All Years</option>
+              <option value="2024">2024</option>
+              <option value="2023">2023</option>
+              <option value="2022">2022</option>
+            </select>
           </div>
         )}
 
-        {/* TAB 3: Smart Practice Test & AI Grader */}
-        {activeTab === "test" && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px" }}>
-            {/* Left: Test Question & Writing Paper */}
-            <div
-              style={{
-                background: "#ffffff",
-                border: "1px solid var(--rule, #cfccc7)",
-                borderRadius: "4px",
-                padding: "24px",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                <span style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--red, #c8102e)", fontWeight: "bold" }}>
-                  VTU Timed Test • {testQuestion.marks} Marks
-                </span>
-                <span style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)" }}>
-                  {testQuestion.subjectCode} • Module {testQuestion.module}
-                </span>
-              </div>
+        {error && <ErrorState error={{ message: error }} onRetry={loadRushHours} />}
 
-              <h3 style={{ fontSize: "15px", fontFamily: "var(--font-body, sans-serif)", fontWeight: 600, color: "var(--ink, #14100f)", lineHeight: 1.5, marginBottom: "20px" }}>
-                {testQuestion.questionText}
-              </h3>
-
-              <div style={{ marginBottom: "16px" }}>
-                <label style={{ display: "block", fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", marginBottom: "6px" }}>
-                  YOUR WRITTEN EXAMINATION ANSWER SHEET:
-                </label>
-                <textarea
-                  rows={14}
-                  value={studentAnswerText}
-                  onChange={(e) => setStudentAnswerText(e.target.value)}
-                  placeholder="Write your step-by-step examination answer here... Include definitions, formula statements, algorithm steps, and diagram labels."
-                  style={{
-                    width: "100%",
-                    padding: "14px",
-                    fontSize: "13px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    border: "1px solid var(--rule, #cfccc7)",
-                    borderRadius: "2px",
-                    lineHeight: 1.6,
-                    resize: "vertical",
-                    boxSizing: "border-box",
-                  }}
-                />
-              </div>
-
-              <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-                <button
-                  type="button"
-                  onClick={handleGradeWithRubric}
-                  disabled={isGrading || !studentAnswerText.trim()}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    background: "var(--red, #c8102e)",
-                    color: "#ffffff",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    fontWeight: "bold",
-                    padding: "10px 20px",
-                    border: "none",
-                    borderRadius: "2px",
-                    cursor: isGrading ? "wait" : "pointer",
-                  }}
-                >
-                  {isGrading ? "Grading with VTU Rubric…" : `Evaluate with VTU Rubric (${testQuestion.marks}M)`}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setStudentAnswerText(`Definition:\nA Deterministic Finite Automaton (DFA) is defined by a 5-tuple M = (Q, Sigma, delta, q0, F) where:\n- Q is a finite set of states\n- Sigma is an alphabet\n- delta: Q x Sigma -> Q is the transition function\n- q0 is the initial state\n- F is the set of final states.\n\nLanguage ending with '01':\nStates: q0 (start), q1 (saw 0), q2 (saw 01, final).\nTransition table:\nq0 on 0 -> q1, on 1 -> q0\nq1 on 0 -> q1, on 1 -> q2\nq2 on 0 -> q1, on 1 -> q0`)}
-                  style={{
-                    fontSize: "11px",
-                    fontFamily: "var(--font-mono, monospace)",
-                    background: "transparent",
-                    border: "1px dashed var(--rule, #cfccc7)",
-                    color: "var(--muted, #665d5a)",
-                    padding: "8px 12px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Load Sample Answer
+        {/* LAYER 1: PYQs */}
+        <TabPanel idPrefix="rh" id="pyq" value={tab}>
+          {isFaculty && (
+            <form onSubmit={handleUploadPyqPaper} style={{ marginBottom: 24, padding: 16, background: "var(--surface, #fcfcfb)", border: "1px solid var(--rule)" }}>
+              <h3 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 10px 0" }}>Faculty: Import VTU PYQ Paper (PDF / Image)</h3>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                <select value={pyqSubj} onChange={(e) => setPyqSubj(e.target.value)} style={{ padding: "7px 10px", border: "1px solid var(--rule)" }}>
+                  {SUBJECT_OPTIONS.filter((s) => s.code).map((s) => (
+                    <option key={s.code} value={s.code}>{s.code}</option>
+                  ))}
+                </select>
+                <input type="text" value={pyqYear} onChange={(e) => setPyqYear(e.target.value)} placeholder="Exam Year" style={{ padding: "7px 10px", border: "1px solid var(--rule)", width: 120 }} />
+                <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setPyqFile(e.target.files?.[0] || null)} />
+                <button type="submit" className="btn btn--primary btn--sm" disabled={!pyqFile || pyqUploadBusy}>
+                  {pyqUploadBusy ? "Extracting…" : "Extract & Publish"}
                 </button>
               </div>
-            </div>
+              {pyqMsg && <p className="meta" style={{ marginTop: 8 }}>{pyqMsg}</p>}
+            </form>
+          )}
 
-            {/* Right: AI Rubric Evaluation Scorecard */}
-            <div
-              style={{
-                background: "var(--surface, #fcfcfb)",
-                border: "1px solid var(--rule, #cfccc7)",
-                borderRadius: "4px",
-                padding: "24px",
-              }}
-            >
-              <h3 style={{ fontSize: "13px", fontFamily: "var(--font-mono, monospace)", textTransform: "uppercase", color: "var(--ink, #14100f)", fontWeight: "bold", marginBottom: "16px" }}>
-                VTU Evaluator Rubric Scorecard
-              </h3>
-
-              {isGrading && (
-                <div style={{ padding: "40px 20px", textAlign: "center" }}>
-                  <TutoLoader variant="voice" size="md" color="red" label="Evaluating intermediate steps, diagrams & formulas against VTU scheme…" />
-                </div>
-              )}
-
-              {!isGrading && rubricResult && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                  {/* Score Banner */}
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "16px",
-                      background: rubricResult.percentage >= 70 ? "#ecfdf5" : "#fffbeb",
-                      border: `1px solid ${rubricResult.percentage >= 70 ? "#10b981" : "#f59e0b"}`,
-                      borderRadius: "4px",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)" }}>
-                        MARKS AWARDED
-                      </div>
-                      <div style={{ fontSize: "28px", fontWeight: "bold", fontFamily: "var(--font-mono, monospace)", color: "var(--ink, #14100f)" }}>
-                        {rubricResult.marksAwarded} / {rubricResult.maxMarks}
-                      </div>
-                    </div>
-                    <div style={{ textAlign: "right" }}>
-                      <span
-                        style={{
-                          fontSize: "18px",
-                          fontWeight: "bold",
-                          fontFamily: "var(--font-mono, monospace)",
-                          padding: "4px 12px",
-                          background: "#ffffff",
-                          borderRadius: "4px",
-                          border: "1px solid #dcd9d4",
-                        }}
-                      >
-                        Grade: {rubricResult.grade || "A"}
-                      </span>
-                      <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", marginTop: "4px" }}>
-                        Score: {rubricResult.percentage}%
-                      </div>
-                    </div>
-                  </div>
-
-                  <p style={{ fontSize: "13px", color: "var(--ink, #14100f)", lineHeight: 1.5, margin: 0 }}>
-                    <strong>Evaluator Summary:</strong> {rubricResult.summary}
+          {loading ? <Loading /> : data.pyqs.length === 0 ? (
+            <Empty title="No PYQs found for this filter" text="Faculty can upload VTU previous year papers above, or adjust your subject/module filters." />
+          ) : (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, borderTop: "1px solid var(--rule)" }}>
+              {data.pyqs.map((q: any) => (
+                <li key={q.id} style={{ padding: "14px 4px", borderBottom: "1px solid var(--rule)" }}>
+                  <p className="meta" style={{ marginBottom: 4 }}>
+                    <span className="tag" style={{ marginRight: 8 }}>{q.subject_code} · M{q.module_number} · {q.marks}M</span>
+                    Sem {q.semester} · Year: {q.exam_year}
                   </p>
+                  <p style={{ margin: "0 0 10px 0", fontSize: 15, fontWeight: 500 }}>{q.question_text}</p>
+                  <Link
+                    href={`/app/tutor?q=${encodeURIComponent(q.question_text)}&subject=${q.subject_code}`}
+                    className="btn-text"
+                    style={{ fontSize: 13 }}
+                  >
+                    Practice in AI Tutor <ArrowRight size={12} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </TabPanel>
 
-                  {/* Rubric Breakdown List */}
-                  <div>
-                    <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", color: "var(--muted, #665d5a)", textTransform: "uppercase", marginBottom: "8px" }}>
-                      Criterion-by-Criterion Marks:
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                      {rubricResult.rubricBreakdown?.map((item: any, idx: number) => (
-                        <div
-                          key={idx}
-                          style={{
-                            padding: "10px 12px",
-                            background: "#ffffff",
-                            border: "1px solid var(--rule, #cfccc7)",
-                            borderRadius: "2px",
-                            fontSize: "12px",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between", fontWeight: "bold", fontFamily: "var(--font-mono, monospace)", marginBottom: "3px" }}>
-                            <span>{item.criteria}</span>
-                            <span style={{ color: "var(--red, #c8102e)" }}>
-                              {item.score} / {item.maxScore}
-                            </span>
-                          </div>
-                          <div style={{ color: "var(--muted, #665d5a)", fontSize: "11px" }}>{item.feedback}</div>
-                        </div>
-                      ))}
-                    </div>
+        {/* LAYER 2: MOST APPEARED */}
+        <TabPanel idPrefix="rh" id="most_appeared" value={tab}>
+          {loading ? <Loading /> : data.mostAppeared.length === 0 ? (
+            <Empty title="No repeated question clusters yet" text="As PYQ papers are added, repeated questions and their exact appearance counts are computed automatically." />
+          ) : (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, borderTop: "1px solid var(--rule)" }}>
+              {data.mostAppeared.map((g: any) => (
+                <li key={g.clusterKey} style={{ padding: "14px 4px", borderBottom: "1px solid var(--rule)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 6 }}>
+                    <span className="tag" style={{ background: "rgba(200,16,46,0.1)", color: "var(--signal, #c8102e)" }}>
+                      Appeared {g.occurrenceCount} {g.occurrenceCount === 1 ? "time" : "times"}
+                    </span>
+                    <span className="meta">
+                      {g.subject_code} · Module {g.module_number} · Years: {g.yearsAppeared.join(", ")}
+                    </span>
                   </div>
+                  <p style={{ margin: "0 0 10px 0", fontSize: 15, fontWeight: 500 }}>{g.representativeQuestion}</p>
+                  <Link
+                    href={`/app/tutor?q=${encodeURIComponent(g.representativeQuestion)}&subject=${g.subject_code}`}
+                    className="btn-text"
+                    style={{ fontSize: 13 }}
+                  >
+                    Study Step-by-Step in AI Tutor <ArrowRight size={12} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </TabPanel>
 
-                  {/* Missing Points to achieve 10/10 */}
-                  {rubricResult.missingPoints?.length > 0 && (
-                    <div style={{ padding: "12px", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "2px" }}>
-                      <div style={{ fontSize: "11px", fontFamily: "var(--font-mono, monospace)", fontWeight: "bold", color: "#991b1b", marginBottom: "6px" }}>
-                        MISSING FOR FULL MARKS:
-                      </div>
-                      <ul style={{ margin: 0, paddingLeft: "16px", fontSize: "12px", color: "#7f1d1d" }}>
-                        {rubricResult.missingPoints.map((pt: string, i: number) => (
-                          <li key={i}>{pt}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+        {/* LAYER 3: FACULTY IMPORTANT QUESTIONS */}
+        <TabPanel idPrefix="rh" id="faculty_important" value={tab}>
+          {isFaculty && (
+            <form onSubmit={publishImportantQuestion} className="form" style={{ marginBottom: 24, padding: 18, background: "var(--surface, #fcfcfb)", border: "1px solid var(--rule)" }}>
+              <h3 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 12px 0" }}>Publish Important Question to Students</h3>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
+                <div className="field">
+                  <label>Subject</label>
+                  <select value={impSubj} onChange={(e) => setImpSubj(e.target.value)}>
+                    {SUBJECT_OPTIONS.filter((s) => s.code).map((s) => (
+                      <option key={s.code} value={s.code}>{s.code}</option>
+                    ))}
+                  </select>
                 </div>
-              )}
+                <div className="field">
+                  <label>Semester</label>
+                  <select value={impSem} onChange={(e) => setImpSem(e.target.value)}>
+                    {[1, 2, 3, 4, 5].map((s) => <option key={s} value={String(s)}>Sem {s}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Module</label>
+                  <select value={impMod} onChange={(e) => setImpMod(e.target.value)}>
+                    {[1, 2, 3, 4, 5].map((m) => <option key={m} value={String(m)}>Module {m}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="field" style={{ marginTop: 10 }}>
+                <label>Question</label>
+                <textarea value={impQuestion} onChange={(e) => setImpQuestion(e.target.value)} placeholder="Enter important examination question..." />
+              </div>
+              <div className="field" style={{ marginTop: 10 }}>
+                <label>Faculty Explanation / Reference Notes (optional)</label>
+                <textarea value={impExplanation} onChange={(e) => setImpExplanation(e.target.value)} placeholder="Key points students must include in the exam..." />
+              </div>
+              <button type="submit" className="btn btn--primary btn--sm" style={{ marginTop: 12 }} disabled={impBusy || impQuestion.trim().length < 10}>
+                {impBusy ? "Publishing…" : "Publish to RUSH HOURS"}
+              </button>
+            </form>
+          )}
 
-              {!isGrading && !rubricResult && (
-                <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--muted, #665d5a)", fontSize: "13px" }}>
-                  Write your answer on the left and click <strong>&ldquo;Evaluate with VTU Rubric&rdquo;</strong> to receive instant grading and marks feedback from Gemini.
-                </div>
-              )}
+          {loading ? <Loading /> : data.facultyImportantQuestions.length === 0 ? (
+            <Empty title="No faculty important questions published yet" text="Important questions published by faculty appear here immediately." />
+          ) : (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, borderTop: "1px solid var(--rule)" }}>
+              {data.facultyImportantQuestions.map((q: any) => (
+                <li key={q.id} style={{ padding: "14px 4px", borderBottom: "1px solid var(--rule)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <span className="tag">Faculty Pick · {q.subject_code} · M{q.module_number}</span>
+                    {isFaculty && (
+                      <button type="button" className="btn-text" style={{ color: "var(--signal)", fontSize: 12 }} onClick={() => deleteImportantQuestion(q.id)}>
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                  <p style={{ margin: "0 0 6px 0", fontSize: 15, fontWeight: 600 }}>{q.question_text}</p>
+                  {q.explanation && <p className="meta" style={{ margin: "0 0 8px 0" }}>{q.explanation}</p>}
+                  <Link
+                    href={`/app/tutor?q=${encodeURIComponent(q.question_text)}&subject=${q.subject_code}`}
+                    className="btn-text"
+                    style={{ fontSize: 13 }}
+                  >
+                    Learn Answer in AI Tutor <ArrowRight size={12} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </TabPanel>
+
+        {/* MCQ MOCK TESTS */}
+        <TabPanel idPrefix="rh" id="mock_test" value={tab}>
+          {isFaculty && (
+            <form onSubmit={handleAddMcq} className="form" style={{ marginBottom: 24, padding: 18, background: "var(--surface, #fcfcfb)", border: "1px solid var(--rule)" }}>
+              <h3 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 12px 0" }}>Faculty: Add Verified MCQ to Question Bank</h3>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+                <select value={testSubj} onChange={(e) => setTestSubj(e.target.value)} style={{ padding: "7px 10px", border: "1px solid var(--rule)" }}>
+                  {SUBJECT_OPTIONS.filter((s) => s.code).map((s) => <option key={s.code} value={s.code}>{s.code}</option>)}
+                </select>
+                <select value={testMod} onChange={(e) => setTestMod(e.target.value)} style={{ padding: "7px 10px", border: "1px solid var(--rule)" }}>
+                  {[1, 2, 3, 4, 5].map((m) => <option key={m} value={String(m)}>Module {m}</option>)}
+                </select>
+              </div>
+              <input type="text" value={mcqText} onChange={(e) => setMcqText(e.target.value)} placeholder="MCQ Question statement" style={{ width: "100%", padding: "8px 10px", border: "1px solid var(--rule)", marginBottom: 8 }} />
+              <div className="form-grid-2" style={{ gap: 8, marginBottom: 8 }}>
+                {mcqOpts.map((opt, idx) => (
+                  <input
+                    key={idx}
+                    type="text"
+                    value={opt}
+                    onChange={(e) => setMcqOpts((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))}
+                    placeholder={`Option ${String.fromCharCode(65 + idx)}`}
+                    style={{ padding: "7px 10px", border: "1px solid var(--rule)" }}
+                  />
+                ))}
+              </div>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <label style={{ fontSize: 12 }}>Correct Option:</label>
+                <select value={mcqCorrect} onChange={(e) => setMcqCorrect(Number(e.target.value))} style={{ padding: "6px 10px", border: "1px solid var(--rule)" }}>
+                  {[0, 1, 2, 3].map((i) => <option key={i} value={i}>Option {String.fromCharCode(65 + i)}</option>)}
+                </select>
+                <input type="text" value={mcqExp} onChange={(e) => setMcqExp(e.target.value)} placeholder="Explanation shown after submission" style={{ flex: 1, padding: "7px 10px", border: "1px solid var(--rule)" }} />
+                <button type="submit" className="btn btn--primary btn--sm" disabled={mcqBusy}>
+                  {mcqBusy ? "Saving…" : "Save MCQ"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Student Test Configurator */}
+          {!testActive && (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginBottom: 24 }}>
+              <select value={testSubj} onChange={(e) => setTestSubj(e.target.value)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+                {SUBJECT_OPTIONS.filter((s) => s.code).map((s) => (
+                  <option key={s.code} value={s.code}>{s.label}</option>
+                ))}
+              </select>
+              <select value={testMod} onChange={(e) => setTestMod(e.target.value)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+                <option value="all">All Modules</option>
+                {[1, 2, 3, 4, 5].map((m) => <option key={m} value={String(m)}>Module {m}</option>)}
+              </select>
+              <select value={testMode} onChange={(e) => setTestMode(e.target.value as any)} style={{ padding: "8px 10px", border: "1px solid var(--rule)" }}>
+                <option value="practice">Practice Mode (Untimed)</option>
+                <option value="timed">Timed Exam Mode</option>
+              </select>
+              <button type="button" className="btn btn--primary btn--sm" onClick={startMockTest} disabled={testLoading}>
+                {testLoading ? "Loading MCQs…" : "Start MCQ Mock Test"} <ArrowRight size={14} />
+              </button>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* TAB 4: Upload Past Paper */}
-        {activeTab === "upload" && (
-          <div
-            style={{
-              maxWidth: "680px",
-              margin: "0 auto",
-              background: "#ffffff",
-              border: "1px solid var(--rule, #cfccc7)",
-              borderRadius: "4px",
-              padding: "32px",
-              textAlign: "center",
-            }}
-          >
-            <h3 style={{ fontSize: "16px", fontFamily: "var(--font-body, sans-serif)", fontWeight: "bold", color: "var(--ink, #14100f)", marginBottom: "8px" }}>
-              Upload VTU Previous Year Question Paper (PYQ)
-            </h3>
-            <p style={{ fontSize: "13px", color: "var(--muted, #665d5a)", marginBottom: "24px", lineHeight: 1.6 }}>
-              Upload your college or university semester exam paper PDF or photo. Gemini AI will automatically extract each module&apos;s questions, marks, and frequency.
-            </p>
+          {/* Active MCQ Test Runner */}
+          {testActive && activeMcq && (
+            <div style={{ maxWidth: "46rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, paddingBottom: 10, borderBottom: "1px solid var(--rule)" }}>
+                <span className="meta">
+                  Question {currentIdx + 1} of {testQuestions.length} · {activeMcq.subject_code} Module {activeMcq.module_number}
+                </span>
+                {testMode === "timed" && (
+                  <span style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 700, color: "var(--signal, #c8102e)" }}>
+                    Time Left: {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
+                  </span>
+                )}
+              </div>
 
-            <div
-              style={{
-                border: "2px dashed var(--rule, #cfccc7)",
-                borderRadius: "4px",
-                padding: "36px 20px",
-                background: "var(--surface, #fcfcfb)",
-                marginBottom: "20px",
-              }}
-            >
-              <input
-                type="file"
-                id="pyq-file-input"
-                accept=".pdf,application/pdf,image/png,image/jpeg,.png,.jpg,.jpeg"
-                onChange={handleUploadPaper}
-                disabled={isUploadingPaper}
-                style={{ display: "none" }}
-              />
-              <label
-                htmlFor="pyq-file-input"
-                style={{
-                  display: "inline-block",
-                  padding: "10px 24px",
-                  background: "var(--ink, #14100f)",
-                  color: "#ffffff",
-                  fontSize: "12px",
-                  fontFamily: "var(--font-mono, monospace)",
-                  cursor: isUploadingPaper ? "wait" : "pointer",
-                  borderRadius: "2px",
-                  marginBottom: "8px",
-                }}
-              >
-                {isUploadingPaper ? "Decomposing Paper…" : "Select Question Paper (PDF / Image)"}
-              </label>
-              <div style={{ fontSize: "11px", color: "var(--muted, #665d5a)", fontFamily: "var(--font-mono, monospace)" }}>
-                Accepts VTU End-Semester Exam papers (PDF, PNG, JPG)
+              <h3 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16, lineHeight: 1.45 }}>
+                {activeMcq.question_text}
+              </h3>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
+                {(activeMcq.options || []).map((opt: string, optIdx: number) => {
+                  const chosen = selectedAnswers[activeMcq.id] === optIdx;
+                  return (
+                    <button
+                      key={optIdx}
+                      type="button"
+                      onClick={() => setSelectedAnswers((prev) => ({ ...prev, [activeMcq.id]: optIdx }))}
+                      style={{
+                        textAlign: "left",
+                        padding: "12px 16px",
+                        border: chosen ? "2px solid var(--ink, #14100f)" : "1px solid var(--rule, #cfccc7)",
+                        background: chosen ? "var(--surface, #fcfcfb)" : "#fff",
+                        borderRadius: 4,
+                        fontSize: 14,
+                        fontWeight: chosen ? 600 : 400,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <strong style={{ marginRight: 10 }}>{String.fromCharCode(65 + optIdx)}.</strong>
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={currentIdx === 0}
+                  onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+                >
+                  Previous
+                </button>
+
+                {currentIdx + 1 < testQuestions.length ? (
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => setCurrentIdx((i) => Math.min(testQuestions.length - 1, i + 1))}
+                  >
+                    Next Question <ArrowRight size={14} />
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn--primary btn--sm" onClick={submitMockTest} disabled={testLoading}>
+                    Submit Mock Test
+                  </button>
+                )}
               </div>
             </div>
+          )}
 
-            {uploadNotice && (
-              <div
-                style={{
-                  padding: "10px 14px",
-                  background: "#f0fdf4",
-                  border: "1px solid #bbf7d0",
-                  color: "#166534",
-                  fontSize: "12px",
-                  fontFamily: "var(--font-mono, monospace)",
-                  borderRadius: "2px",
-                }}
-              >
-                {uploadNotice}
+          {/* Submitted Test Results */}
+          {testResult && !testActive && (
+            <div style={{ maxWidth: "48rem", marginBottom: 28 }}>
+              <div style={{ padding: "16px 20px", background: "var(--surface, #fcfcfb)", borderLeft: "4px solid var(--ink, #14100f)", marginBottom: 20 }}>
+                <h3 style={{ margin: "0 0 6px 0", fontSize: 20 }}>
+                  Score: {testResult.correctCount} / {testResult.totalQuestions} ({testResult.percentage}%)
+                </h3>
+                <p className="meta" style={{ margin: 0 }}>
+                  Points Awarded: +{testResult.pointsAwarded} pts (Saved to your academic ledger)
+                </p>
               </div>
-            )}
-          </div>
-        )}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                {(testResult.results || []).map((r: any, idx: number) => (
+                  <div key={r.questionId} style={{ paddingBottom: 14, borderBottom: "1px solid var(--rule)" }}>
+                    <p style={{ margin: "0 0 4px 0", fontWeight: 600 }}>
+                      {idx + 1}. {r.question_text}{" "}
+                      <span className="tag" style={{ marginLeft: 8, color: r.isCorrect ? "#065f46" : "#991b1b" }}>
+                        {r.isCorrect ? "Correct" : "Incorrect"}
+                      </span>
+                    </p>
+                    <p className="meta" style={{ margin: "2px 0" }}>
+                      Your Answer: {r.selectedIndex >= 0 ? r.options[r.selectedIndex] : "Unanswered"} · Correct Answer: {r.options[r.correctIndex]}
+                    </p>
+                    {r.explanation && <p style={{ margin: "6px 0 0 0", fontSize: 13 }}>{r.explanation}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Previous Saved Attempts */}
+          {attempts.length > 0 && !testActive && (
+            <div style={{ marginTop: 28 }}>
+              <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 10 }}>Your Recent Test Attempts</h3>
+              <ul style={{ listStyle: "none", padding: 0, margin: 0, borderTop: "1px solid var(--rule)" }}>
+                {attempts.map((a: any) => (
+                  <li key={a.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 4px", borderBottom: "1px solid var(--rule)", fontSize: 13 }}>
+                    <span>
+                      <strong>{a.subject_code}</strong> ({a.mode}) — {a.correct_count}/{a.total_questions} ({a.percentage}%)
+                    </span>
+                    <span className="meta">+{a.score_points} pts · {timeAgo(a.created_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </TabPanel>
       </div>
+    </>
+  );
+}
+
+export default function RushHoursPage() {
+  return (
+    <RequireRole role={["student", "faculty"]}>
+      <RushHoursContent />
     </RequireRole>
   );
 }

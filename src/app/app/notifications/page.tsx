@@ -1,118 +1,116 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect } from "react";
+import Link from "next/link";
 import useAsync from "@/hooks/useAsync";
 import { useRole } from "@/context/RoleContext";
 import { notifications } from "@/services";
 import PageHeader from "@/components/ui/PageHeader";
-import Tabs, { TabPanel } from "@/components/ui/Tabs";
 import { Loading, ErrorState, Empty } from "@/components/ui/States";
+import RequireRole from "@/components/App/RequireRole";
 import { timeAgo } from "@/utils/format";
+import { createClient } from "@/lib/supabase/client";
+import { ArrowRight } from "@/components/Icons";
 
-const ping = () => {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("tuto:notifications-changed"));
-  }
-};
-
-export default function NotificationsPage() {
-  const { role } = useRole();
-  const { data, loading, error, reload, setData } = useAsync(
+function NotificationsContent() {
+  const { role, authenticated } = useRole();
+  const { data, loading, error, reload } = useAsync(
     () => notifications.list(role),
     [role]
   );
-  const [tab, setTab] = useState("all");
-  const [fail, setFail] = useState("");
 
-  const markRead = async (id: string) => {
-    setFail("");
+  // Real-time notification synchronization across sessions
+  useEffect(() => {
+    if (!authenticated) return;
+    let supabase: any;
     try {
-      await notifications.markRead(id);
-      setData((d: any) =>
-        (d || []).map((n: any) => (n.id === id ? { ...n, read: true } : n))
-      );
-      ping();
-    } catch (err: any) {
-      setFail(err.message);
+      supabase = createClient();
+    } catch {
+      return;
     }
-  };
+    const channel = supabase
+      .channel("notifications-live")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications" }, () => {
+        reload();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("tuto:notifications-changed"));
+        }
+      })
+      .subscribe();
 
-  const markAll = async () => {
-    setFail("");
-    try {
-      await notifications.markAllRead(role);
-      setData((d: any) => (d || []).map((n: any) => ({ ...n, read: true })));
-      ping();
-    } catch (err: any) {
-      setFail(err.message);
-    }
-  };
+    return () => {
+      try {
+        supabase.removeChannel(channel);
+      } catch {}
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated]);
 
-  const items = (data || []).filter((n: any) => tab === "all" || !n.read);
-  const unread = (data || []).filter((n: any) => !n.read).length;
+  const items = data || [];
 
   return (
     <>
       <PageHeader
-        eyebrow="Shared"
-        title="What *happened* while you were away."
-        lead="Answers, replies and updates from your courses."
+        eyebrow="Updates & Alerts"
+        title="Notifications."
+        lead="Community replies, faculty announcements, important questions, completed topics, mock test results, and due study reminders."
       />
-      <div className="app-body">
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <Tabs
-            idPrefix="notif"
-            label="Notification filter"
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { id: "all", label: "All" },
-              { id: "unread", label: `Unread (${unread})` },
-            ]}
+      <div className="app-body" style={{ maxWidth: "52rem", margin: "0 auto" }}>
+        {loading && <Loading label="Loading notifications..." />}
+        {error && <ErrorState error={error} onRetry={reload} />}
+        {!loading && items.length === 0 && (
+          <Empty
+            title="No notifications yet"
+            text="Replies to your posts, faculty announcements, topic completions, and due reminders will appear here automatically."
           />
-          <button
-            type="button"
-            className="btn btn--sm"
-            onClick={markAll}
-            disabled={unread === 0}
-          >
-            Mark all as read
-          </button>
-        </div>
-        {fail && <p className="notice notice--error" role="alert">{fail}</p>}
-        <TabPanel idPrefix="notif" id={tab} value={tab}>
-          {loading && <Loading />}
-          {error && <ErrorState error={error} onRetry={reload} />}
-          {data && items.length === 0 && (
-            <Empty
-              title="You are all caught up"
-              text="New notifications will appear here."
-            />
-          )}
-          <div style={{ maxWidth: "46rem" }}>
+        )}
+
+        {items.length > 0 && (
+          <ul style={{ listStyle: "none", padding: 0, margin: 0, borderTop: "1px solid var(--rule, #cfccc7)" }}>
             {items.map((n: any) => (
-              <div className="note" key={n.id} data-read={n.read ? "true" : "false"}>
-                <div>
-                  <p>
-                    <span className="tag">{n.type}</span>
-                  </p>
-                  <p style={{ marginTop: 6 }}>{n.text}</p>
-                  <p className="meta">{timeAgo(n.createdAt)}</p>
-                </div>
-                {!n.read && (
-                  <button
-                    type="button"
-                    className="btn-text"
-                    onClick={() => markRead(n.id)}
-                  >
-                    Mark as read
-                  </button>
-                )}
-              </div>
+              <li
+                key={n.id}
+                style={{
+                  borderBottom: "1px solid var(--rule, #cfccc7)",
+                }}
+              >
+                <Link
+                  href={n.link || "/app/dashboard"}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 16,
+                    padding: "14px 4px",
+                    textDecoration: "none",
+                    color: "inherit",
+                  }}
+                >
+                  <div>
+                    <p style={{ margin: "0 0 4px 0" }}>
+                      <span className="tag" style={{ marginRight: 8 }}>
+                        {(n.type || "update").replace(/_/g, " ")}
+                      </span>
+                      <strong style={{ fontSize: 14 }}>{n.title}</strong>
+                    </p>
+                    <p style={{ margin: "0 0 4px 0", fontSize: 14 }}>{n.message || n.text}</p>
+                    <p className="meta" style={{ margin: 0 }}>{timeAgo(n.created_at || n.createdAt)}</p>
+                  </div>
+                  <ArrowRight size={16} />
+                </Link>
+              </li>
             ))}
-          </div>
-        </TabPanel>
+          </ul>
+        )}
       </div>
     </>
+  );
+}
+
+export default function NotificationsPage() {
+  return (
+    <RequireRole role={["student", "faculty"]}>
+      <NotificationsContent />
+    </RequireRole>
   );
 }

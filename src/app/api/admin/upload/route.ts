@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
     .single();
 
   if (subjectError || !subject) {
-    return apiError(`Subject code '${subjectCode}' not found in VTU 2022 scheme. Valid codes: BMATS101, BMATS201, BCS301, BCS405A, BCS304, BCS502, BCS503.`, 404);
+    return apiError(`Subject code '${subjectCode}' not found in VTU 2022 scheme.`, 404);
   }
 
   // 5. Build a unique storage path

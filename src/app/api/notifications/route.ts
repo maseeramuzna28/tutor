@@ -1,63 +1,30 @@
-// GET /api/notifications
+// GET /api/notifications — Real database notifications & due reminder sync
 import { NextRequest } from 'next/server';
 import { apiError, apiSuccess } from '@/lib/errors';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireRole } from '@/lib/auth';
+import { syncDueRemindersToNotifications } from '@/lib/reminders';
 
 export async function GET(req: NextRequest) {
+  const gate = await requireRole(req);
+  if ('errorResponse' in gate) return gate.errorResponse;
+
   try {
-    const { searchParams } = new URL(req.url);
-    const role = searchParams.get('role') || req.headers.get('x-user-role') || 'student';
     const admin = createAdminClient();
+    const userId = gate.auth.user.id;
+    const role = gate.auth.profile.role;
 
-    const { data: notifications } = await admin.from('notifications').select('*');
+    await syncDueRemindersToNotifications(admin, userId, role);
 
-    const defaultNotifs = [
-      {
-        id: 'n1',
-        audience: 'student',
-        type: 'Doubt',
-        text: 'Your question about recursion has a worked answer.',
-        createdAt: new Date(Date.now() - 40 * 60000).toISOString(),
-        read: false,
-      },
-      {
-        id: 'n2',
-        audience: 'student',
-        type: 'Community',
-        text: 'Someone replied to your community post.',
-        createdAt: new Date(Date.now() - 120 * 60000).toISOString(),
-        read: false,
-      },
-      {
-        id: 'n3',
-        audience: 'student',
-        type: 'Curriculum',
-        text: 'Syllabus update for Data Structures, Section A.',
-        createdAt: new Date(Date.now() - 2880 * 60000).toISOString(),
-        read: true,
-      },
-      {
-        id: 'n4',
-        audience: 'faculty',
-        type: 'Confusion',
-        text: 'Semaphores is the most flagged topic in Operating Systems.',
-        createdAt: new Date(Date.now() - 25 * 60000).toISOString(),
-        read: false,
-      },
-      {
-        id: 'n5',
-        audience: 'faculty',
-        type: 'Doubt',
-        text: 'Three new questions were raised in Data Structures.',
-        createdAt: new Date(Date.now() - 190 * 60000).toISOString(),
-        read: false,
-      },
-    ];
+    const { data, error } = await admin
+      .from('notifications')
+      .select('*')
+      .or(`user_id.eq.${userId},and(user_id.is.null,target_role.in.(${role},all))`)
+      .order('created_at', { ascending: false })
+      .limit(40);
 
-    const list = notifications && notifications.length > 0 ? notifications : defaultNotifs;
-    const filtered = list.filter((n: any) => !n.audience || n.audience === role);
-
-    return apiSuccess(filtered);
+    if (error) throw new Error(error.message);
+    return apiSuccess(data || []);
   } catch (err: any) {
     return apiError(err?.message || 'Failed to fetch notifications.', 500);
   }

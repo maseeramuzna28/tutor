@@ -9,7 +9,7 @@ import RequireRole from "@/components/App/RequireRole";
 
 function OutcomesContent() {
   const list = useAsync(() => courses.list(), []);
-  const [courseId, setCourseId] = useState("cs201");
+  const [courseId, setCourseId] = useState("BMATS401");
   const [onlyBelow, setOnlyBelow] = useState(false);
   const data = useAsync(() => outcomes.get(courseId), [courseId]);
 
@@ -64,7 +64,7 @@ function OutcomesContent() {
               value={courseId}
               onChange={(e) => setCourseId(e.target.value)}
             >
-              {(list.data || [{ id: "cs201", name: "Data Structures" }]).map(
+              {(list.data || [{ id: "BMATS401", name: "BMATS401 — Mathematics IV" }]).map(
                 (c: any) => (
                   <option key={c.id} value={c.id}>
                     {c.name}

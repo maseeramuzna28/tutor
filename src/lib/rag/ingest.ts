@@ -23,14 +23,15 @@ function detectModuleNumber(text: string): number | null {
 }
 
 /**
- * Split a long text string into overlapping chunks.
- * Tries to split on sentence boundaries (. ! ?) to avoid cutting mid-sentence.
+ * Structure-aware chunking:
+ * Preserves headings/subheadings with their definitions/explanations,
+ * splits on paragraph/sentence boundaries, and maintains overlap.
  */
 function splitIntoChunks(text: string): string[] {
   const cleanText = text
     .replace(/\r\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')   // collapse 3+ blank lines
-    .replace(/[ \t]{2,}/g, ' ')   // collapse multiple spaces
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
   if (cleanText.length <= CHUNK_SIZE) {
@@ -39,32 +40,42 @@ function splitIntoChunks(text: string): string[] {
 
   const chunks: string[] = [];
   let start = 0;
+  let activeHeading = '';
 
   while (start < cleanText.length) {
     let end = Math.min(start + CHUNK_SIZE, cleanText.length);
 
-    // Try to find a good sentence break near the end boundary
     if (end < cleanText.length) {
-      const window = cleanText.slice(Math.max(end - 100, start), end);
+      const window = cleanText.slice(Math.max(end - 160, start), end);
+      const paraBreak = window.lastIndexOf('\n\n');
       const sentenceEnd = Math.max(
         window.lastIndexOf('. '),
         window.lastIndexOf('.\n'),
         window.lastIndexOf('! '),
-        window.lastIndexOf('? '),
+        window.lastIndexOf('? ')
       );
-      if (sentenceEnd > 0) {
-        end = end - 100 + sentenceEnd + 2; // +2 to include the period+space
+      const splitOffset = paraBreak > 40 ? paraBreak + 2 : sentenceEnd > 0 ? sentenceEnd + 2 : -1;
+      if (splitOffset > 0) {
+        end = Math.max(end - 160, start) + splitOffset;
       }
     }
 
-    const chunk = cleanText.slice(start, end).trim();
+    let chunk = cleanText.slice(start, end).trim();
+    // Track markdown/numbered/uppercase headings to keep context on subsequent split chunks
+    const headingMatch = chunk.match(/^(?:#{1,4}\s+.+|(?:MODULE|UNIT|CHAPTER)\s+\d+[:.\s-].+|\d+(?:\.\d+)*\s+[A-Z][^\n]{3,60})$/m);
+    if (headingMatch) {
+      activeHeading = headingMatch[0].trim();
+    } else if (activeHeading && !chunk.startsWith(activeHeading) && chunk.length + activeHeading.length + 2 <= CHUNK_SIZE + 120) {
+      chunk = `${activeHeading}\n${chunk}`;
+    }
+
     if (chunk.length > 20) {
       chunks.push(chunk);
     }
 
-    // Move forward with overlap
-    start = end - CHUNK_OVERLAP;
-    if (start <= 0 || start >= cleanText.length) break;
+    const nextStart = end - CHUNK_OVERLAP;
+    if (nextStart <= start || nextStart >= cleanText.length) break;
+    start = nextStart;
   }
 
   return chunks;
@@ -85,33 +96,52 @@ export async function extractAndChunkPDF(
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { PDFParse } = require('pdf-parse') as { PDFParse: new (opts: { data: Uint8Array }) => { getText: () => Promise<{ text: string; pages: { num: number; text: string }[] }> } };
 
+  let pages: { num: number; text: string }[] = [];
   let fullText = '';
   try {
     const uint8 = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     const parser = new PDFParse({ data: uint8 });
     const result = await parser.getText();
+    pages = Array.isArray(result.pages) ? result.pages : [];
     fullText = result.text || '';
   } catch (err) {
     throw new Error(`PDF parsing failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (fullText.trim().length < 50) {
-    throw new Error('PDF appears to be empty or scanned (no extractable text). OCR not yet implemented.');
+    throw new Error('PDF appears to be empty or scanned (no extractable text). Use multimodal Gemini Vision ingestion for scanned PDFs.');
   }
 
-  // Split the full text into chunks
-  const textChunks = splitIntoChunks(fullText);
+  const rawChunks: RawChunk[] = [];
+  let chunkIndex = 0;
 
-  const rawChunks: RawChunk[] = textChunks.map((content, index) => {
-    // Try to detect module from chunk text if not explicitly set
-    const detectedModule = options.moduleNumber ?? detectModuleNumber(content) ?? undefined;
-
-    return {
-      content,
-      page_number: undefined, // pdf-parse doesn't give per-chunk page; acceptable for MVP
-      module_number: detectedModule,
-      chunk_index: index,
-    };
-  });
+  if (pages.length > 0) {
+    for (const p of pages) {
+      const pageNum = typeof p.num === 'number' ? p.num : 1;
+      const pageText = (p.text || '').trim();
+      if (!pageText) continue;
+      const pageChunks = splitIntoChunks(pageText);
+      for (const content of pageChunks) {
+        const detectedModule = options.moduleNumber ?? detectModuleNumber(content) ?? undefined;
+        rawChunks.push({
+          content,
+          page_number: pageNum,
+          module_number: detectedModule,
+          chunk_index: chunkIndex++,
+        });
+      }
+    }
+  } else {
+    const textChunks = splitIntoChunks(fullText);
+    for (const content of textChunks) {
+      const detectedModule = options.moduleNumber ?? detectModuleNumber(content) ?? undefined;
+      rawChunks.push({
+        content,
+        page_number: 1,
+        module_number: detectedModule,
+        chunk_index: chunkIndex++,
+      });
+    }
+  }
 
   return rawChunks;
 }

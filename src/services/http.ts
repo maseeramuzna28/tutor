@@ -20,20 +20,31 @@ export async function http<T = any>(
     return structuredClone(await mock(body)) as T;
   }
 
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  const url = cleanPath.startsWith('/api')
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  const url = cleanPath.startsWith("/api")
     ? cleanPath
-    : `${env.apiBaseUrl || '/api'}${cleanPath}`;
+    : `${env.apiBaseUrl || "/api"}${cleanPath}`;
 
   const res = await fetch(url, {
     method,
     headers: body ? { "Content-Type": "application/json" } : undefined,
-    credentials: "include", // lets a cookie based session work later
+    credentials: "include",
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`The server responded with status ${res.status}.`);
-  const data = res.status === 204 ? null : await res.json();
-  if (data && typeof data === 'object' && 'success' in data && 'data' in data && !Array.isArray(data)) {
+
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+
+  if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("tuto:auth-changed"));
+    }
+    const serverMsg =
+      (data && typeof data === "object" && (data.error || data.message)) ||
+      `Request failed with status ${res.status}.`;
+    throw new Error(String(serverMsg));
+  }
+
+  if (data && typeof data === "object" && "success" in data && "data" in data && !Array.isArray(data)) {
     return data.data as T;
   }
   return data as T;

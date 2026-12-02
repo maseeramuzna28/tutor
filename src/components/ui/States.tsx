@@ -53,10 +53,10 @@ export function AccessNote({ needs }: { needs: string }) {
   return (
     <div className="app-body">
       <div className="state state--error" role="alert">
-        <p className="state__title">This area is for {needs} accounts.</p>
-        <p>
-          In this preview, change the demo role in the top bar. Real access control will
-          come from the backend.
+        <p className="state__title">This area is restricted to {needs} accounts.</p>
+        <p style={{ marginTop: 6 }}>
+          Your current account does not have {needs} permissions. Please sign out and log in through the{" "}
+          {needs === "faculty" ? "Faculty Login" : "Student Login"} portal.
         </p>
       </div>
     </div>

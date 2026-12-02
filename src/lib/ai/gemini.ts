@@ -584,7 +584,8 @@ export async function solveAcademicDoubt(
   const maxOutputTokens = targetMarks === 2 ? 800 : targetMarks === 5 ? 1600 : targetMarks === 6 ? 2000 : targetMarks === 8 ? 2800 : 3800;
 
   const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+  const envFallback = process.env.GEMINI_FALLBACK_MODEL;
+  const fallbackModel = envFallback && envFallback !== primaryModel ? envFallback : 'gemini-3-flash-preview';
 
   const history = conversation.map((turn) => `${turn.role === 'user' ? 'Student' : 'TUTO'}: ${turn.content}`).join('\n');
 
